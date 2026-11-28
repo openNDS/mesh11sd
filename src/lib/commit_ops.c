@@ -305,7 +305,9 @@ int mesh_maybe_silent_commit_all(struct mesh_ctx *ctx)
  * then keep a copy of each file as /etc/config/<pkg>_mesh11sd_portal.
  * Unlike commit_all this does not set commit_all=1, and the mesh11sd
  * config itself is not committed (it stays the user's own); its copy is
- * kept so a later change to it can be noticed.
+ * kept so a later change to it can be noticed. The copies are
+ * the baseline LuCI compares flash with, and a rebuilt configuration
+ * (also after a change in the mesh11sd config) is the new baseline.
  */
 int mesh_commit_portal_config(struct mesh_ctx *ctx)
 {

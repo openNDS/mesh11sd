@@ -65,6 +65,7 @@ static int warned_count;
 
 static int portal_ready;
 static int role_change_logged;
+static int change_wait_logged;
 
 static const char *const MANAGED_PKGS[] = {
 	"wireless", "network", "dhcp", "firewall", NULL
@@ -212,12 +213,21 @@ int mesh_write_portal_copies(struct mesh_ctx *ctx, const char *const *pkgs)
 		portal_copy_path(pkgs[i], dst, sizeof(dst));
 		if (access(src, R_OK) != 0)
 			continue;
+		if (files_equal(src, dst))
+			continue;	/* no flash write for the same content */
 		if (copy_file(src, dst) != 0) {
 			mesh_log_err(ctx, "Unable to write %s", dst);
 			rc = -1;
 		}
 	}
 	return rc;
+}
+
+/* Modes 3, 4 and 5 are the fixed roles. */
+static int fixed_role(struct mesh_ctx *ctx)
+{
+	return ctx->portal_detect == 3 || ctx->portal_detect == 4 ||
+	       ctx->portal_detect == 5;
 }
 
 static int portal_copies_present(void)
@@ -386,9 +396,6 @@ static int is_managed(struct mesh_ctx *ctx, const char *pkg, const char *sect,
 		"encryption", "disabled", "mesh_rssi_threshold",
 		"dtim_period", NULL
 	};
-	static const char *const ap_if[] = {
-		"disabled", "ssid", "encryption", "key", NULL
-	};
 	static const char *const lan_if[] = {
 		"ipaddr", "netmask", "proto", "ip6assign", "ip6hint", NULL
 	};
@@ -418,8 +425,9 @@ static int is_managed(struct mesh_ctx *ctx, const char *pkg, const char *sect,
 			return in_list(opt, mesh_if);
 		if (!strncmp(sect, "vxradio", 7))
 			return 1;
-		if (!strcmp(mode, "ap"))
-			return in_list(opt, ap_if);
+		/* LAN AP options are written at a mesh11sd config rebuild,
+		 * not restored here, so a Wireless-page edit sticks and
+		 * LuCI can Revert. */
 		return 0;
 	}
 	if (!strcmp(pkg, "network")) {
@@ -979,12 +987,19 @@ static void rebuild_portal(struct mesh_ctx *ctx, const char *reason,
 		mesh_vtunnel_preconfigure(ctx);
 		restage_peer = 1;
 	}
+	/* A running fixed role applies the change with wifi reload, not the
+	 * wifi down and up of a first build, so the bridge stays up. */
+	ctx->soft_wifi = in_loop && fixed_role(ctx);
 	if ((!auto_config_done || restage_peer) && mesh_auto_config(ctx) != 0) {
+		ctx->soft_wifi = 0;
 		mesh_log_err(ctx, "Portal configuration not committed: auto config failed");
 		if (restage_peer)
 			mesh_peer_stage_uci(ctx);
 		return;
 	}
+	if (ctx->soft_wifi)
+		mesh_network_mark_applied();	/* that reload has just applied it */
+	ctx->soft_wifi = 0;
 	mesh_commit_portal_config(ctx);
 	if (restage_peer)
 		mesh_peer_stage_uci(ctx);
@@ -1000,12 +1015,10 @@ static void rebuild_portal(struct mesh_ctx *ctx, const char *reason,
 	} else if (in_loop && auto_role && !strcmp(ctx->detected_state, "portal")) {
 		mesh_portal_reapply(ctx);
 	} else {
-		char *nr[] = { "/sbin/service", "network", "reload", NULL };
 		char *dns[] = { "/sbin/service", "dnsmasq", "restart", NULL };
 		char *fw[] = { "/sbin/service", "firewall", "reload", NULL };
 
-		run_quiet(nr);
-		mesh_network_mark_applied();
+		mesh_network_reload_if_changed(ctx, "portal rebuild");
 		run_quiet(dns);
 		run_quiet(fw);
 	}
@@ -1067,16 +1080,21 @@ int mesh_managed_pass(struct mesh_ctx *ctx, int auto_config_done)
 			return 0;
 		}
 		settled = file_age("/etc/config/mesh11sd") >= SETTLE_SECS;
-		if (mesh11sd_config_changed() && settled && !luci_apply_pending()) {
-			if (!role_changed()) {
-				rebuild_portal(ctx, "mesh11sd config changed", 1, 0);
-				return 0;
-			}
+		if (!mesh11sd_config_changed()) {
+			change_wait_logged = 0;
+		} else if (role_changed()) {
 			/* mesh_managed_startup builds the new role */
 			if (!role_change_logged) {
 				mesh_log_notice(ctx, "option portal_detect changed to another role - reboot to apply");
 				role_change_logged = 1;
 			}
+		} else if (settled && !luci_apply_pending()) {
+			change_wait_logged = 0;
+			rebuild_portal(ctx, "mesh11sd config changed", 1, 0);
+			return 0;
+		} else if (!change_wait_logged) {
+			mesh_log_notice(ctx, "mesh11sd config changed - applying it once the LuCI apply has settled");
+			change_wait_logged = 1;
 		}
 	}
 

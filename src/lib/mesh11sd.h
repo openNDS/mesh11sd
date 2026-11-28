@@ -121,6 +121,7 @@ struct mesh_ctx {
 	int network_restart;
 	int firstloop;
 	int changed;
+	int soft_wifi;		/* mesh_restart_mesh: wifi reload, not down and up */
 	int macfixup;
 	int daemon_startup;
 	int reboot_on_error;
