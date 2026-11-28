@@ -18,6 +18,9 @@
 #include <libubox/uloop.h>
 #include <libubus.h>
 
+#ifndef MESH11SD_PACKAGE_VERSION
+#define MESH11SD_PACKAGE_VERSION MESH11SD_VERSION
+#endif
 #ifndef MESH11SD_BUILD_COMMIT
 #define MESH11SD_BUILD_COMMIT "unknown"
 #endif
@@ -178,6 +181,7 @@ static int ubus_version(struct ubus_context *ctx, struct ubus_object *obj,
 {
 	(void)obj; (void)method; (void)msg;
 	blob_buf_init(&bb, 0);
+	blobmsg_add_string(&bb, "package_version", MESH11SD_PACKAGE_VERSION);
 	blobmsg_add_string(&bb, "version", MESH11SD_VERSION);
 	blobmsg_add_string(&bb, "build_commit", MESH11SD_BUILD_COMMIT);
 	ubus_send_reply(ctx, req, bb.head);

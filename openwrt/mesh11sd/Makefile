@@ -7,7 +7,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=mesh11sd
 PKG_VERSION:=8.0.0_beta1
-PKG_RELEASE:=81
+PKG_RELEASE:=82
 
 PKG_MAINTAINER:=Rob White <rob@blue-wave.net>
 PKG_LICENSE:=GPL-2.0-or-later
@@ -40,7 +40,8 @@ define Package/mesh11sd/conffiles
 /etc/config/mesh11sd
 endef
 
-CMAKE_OPTIONS += -DMESH11SD_PACKAGE_VERSION=$(PKG_VERSION)
+CMAKE_OPTIONS += -DMESH11SD_VERSION=$(PKG_VERSION)
+CMAKE_OPTIONS += -DMESH11SD_PACKAGE_VERSION=$(PKG_VERSION)-r$(PKG_RELEASE)
 
 define Package/mesh11sd/install
 	$(INSTALL_DIR) $(1)/usr/sbin

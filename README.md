@@ -461,7 +461,9 @@ The init script runs `mesh11sd ubus` as a second service instance. It registers 
 | `stations` | `{"interfaces": {"<ifname>": [{"mac": "…", "<iw field>": "…", …}]}}` from `iw dev <ifname> station dump` for each mesh interface |
 | `config_reload` | `{"requested": true}`; as `mesh11sd config_reload` |
 | `auto_config_test` | `{"started": true}`; as `mesh11sd auto_config test` ([§5.1](#51-confidence-test)) without the question. While `auto_config` is not 0, saved or in the running daemon, or a test is already running, nothing is started and the reply is `{"started": false, "message": "…"}`. `status` shows a running test as `auto_config_test` 1. |
-| `version` | `{"version": "…", "build_commit": "…"}` |
+| `version` | `{"package_version": "…", "version": "…", "build_commit": "…"}` |
+
+`status` also shows `package_version`, `build_commit`, `running_sha256` (the daemon's binary, hashed from `/proc/self/exe` when it started), `installed_sha256` (the file at `/usr/sbin/mesh11sd`) and `binary_restart_needed` (1 when those two hashes are known and differ, so the package was upgraded without a restart). `checksum` remains the installed hash, as in v7. Do not confuse `binary_restart_needed` with `restart_needed`, which is about settings that need a reboot.
 
 While the daemon runs, `status` also shows `running_auto_config` (the daemon's own value; `auto_config` is the saved one), `restart_needed` (1 when an option that is read only when mesh11sd starts is saved differently from the running daemon; reboot the node to apply it, [§7](#applying-changes)) and `restart_options` (those options). `unsaved_config` lists the packages (`wireless`, `network`, `dhcp`, `firewall`) whose live configuration is not saved to flash, because mesh11sd staged it as uncommitted changes; MAC-only changes are left out. LuCI's own pages show the saved configuration only. The restart-only options are `auto_config`, `portal_detect`, `commit_all`, `wpad_debuglevel`, `odhcpd_log_level`, `mesh_backhaul_led`, `mesh_multi_interfaces`, `swconfig_mac_skip`, `cpe_mode` and `move_ethernet_to_vxlan_bridge`.
 

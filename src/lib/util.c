@@ -153,6 +153,22 @@ int mesh_sha256_hex_echo(const char *in, char *out, size_t outlen)
 	return mesh_sha256_hex_internal(in, out, outlen, 1);
 }
 
+/* sha256 of a file, as `sha256sum <path>`, 64 hex chars. */
+int mesh_sha256_file(const char *path, char *out, size_t outlen)
+{
+	char sumout[128] = "";
+	char *argv[] = { "sha256sum", (char *)path, NULL };
+
+	if (!path || !path[0] || !out || outlen < 65)
+		return -1;
+	out[0] = '\0';
+	if (mesh_run_capture(argv, sumout, sizeof(sumout)) != 0)
+		return -1;
+	if (sscanf(sumout, "%64s", out) != 1 || strlen(out) != 64)
+		return -1;
+	return 0;
+}
+
 
 int mesh_is_installed(const char *package)
 {
