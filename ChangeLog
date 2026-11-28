@@ -38,7 +38,8 @@ mesh11sd (8.0.0~beta1)
   * Fix - a changed mesh11sd config on a running fixed role applies with wifi reload instead of wifi down and up, and the network is reloaded only once and only when its config changed [bluewavenet]
   * Change - portal copies are written only when their content differs, to save flash writes [bluewavenet]
   * Change - log "mesh11sd config changed - applying it once the LuCI apply has settled" when a changed mesh11sd config is waiting for the settle time [bluewavenet]
-  * Change - an AP SSID changed on the Wireless page is left as it is, so a node can have a different SSID on each band; encryption, key and disabled are still restored after the settle time. A mesh11sd config rebuild or restore_all writes the SSIDs from the mesh11sd config again [bluewavenet]
+  * Change - an AP SSID changed on the Wireless page is left as it is, so a node can have a different SSID on each band. A mesh11sd config rebuild or restore_all writes the SSIDs from the mesh11sd config again [bluewavenet]
+  * Change - an AP disabled, encryption or key changed on the Wireless page is also left as it is, and is put back only by Revert or a mesh11sd config rebuild [bluewavenet]
 
  -- Rob White <rob@blue-wave.net>  Tue, 10 Nov 2026 19:30:00 +0000
 

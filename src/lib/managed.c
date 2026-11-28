@@ -396,11 +396,6 @@ static int is_managed(struct mesh_ctx *ctx, const char *pkg, const char *sect,
 		"encryption", "disabled", "mesh_rssi_threshold",
 		"dtim_period", NULL
 	};
-	/* ssid is written at a mesh11sd config rebuild, not restored
-	 * here, so a Wireless-page edit sticks and LuCI can Revert. */
-	static const char *const ap_if[] = {
-		"disabled", "encryption", "key", NULL
-	};
 	static const char *const lan_if[] = {
 		"ipaddr", "netmask", "proto", "ip6assign", "ip6hint", NULL
 	};
@@ -430,8 +425,9 @@ static int is_managed(struct mesh_ctx *ctx, const char *pkg, const char *sect,
 			return in_list(opt, mesh_if);
 		if (!strncmp(sect, "vxradio", 7))
 			return 1;
-		if (!strcmp(mode, "ap"))
-			return in_list(opt, ap_if);
+		/* LAN AP options are written at a mesh11sd config rebuild,
+		 * not restored here, so a Wireless-page edit sticks and
+		 * LuCI can Revert. */
 		return 0;
 	}
 	if (!strcmp(pkg, "network")) {

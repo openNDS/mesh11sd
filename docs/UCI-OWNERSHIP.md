@@ -100,9 +100,9 @@ These stay in `mesh_params`; they are not copied into wireless/network.
 | `m11sN.mesh_rssi_threshold` | integer dBm | `mesh_params.mesh_rssi_threshold` (default −63; mobility may overwrite) | `mesh_params.mesh_rssi_threshold` | managed (already in mesh11sd) |
 | `m11sN.dtim_period` | integer | `mesh_dtim_period`, then mobility | `mesh_dtim_period`, `mesh_node_mobility_level` | managed (already in mesh11sd) |
 | `m11sN.macaddr` | factory MAC if unset and `commit_all=0` | factory / label MAC | none | not managed: set uncommitted each start, never committed (v7) |
-| `wifi-iface` AP `disabled` | 0/1, or 1 on the mesh radio when mode 2 | `mesh_gate_enable` | `mesh_gate_enable` | managed (already in mesh11sd) |
+| `wifi-iface` AP `disabled` | written at a mesh11sd config rebuild: 0/1, or 1 on the mesh radio when mode 2 | `mesh_gate_enable` | `mesh_gate_enable` | not restored by the drift check, so a Wireless-page edit sticks and LuCI shows Revert. A mesh11sd config rebuild or restore_all writes it again from `mesh_gate_enable` |
 | `wifi-iface` AP `ssid` | written at a mesh11sd config rebuild: base, optional `-<band>-<mac4>-rNpM` suffix | `mesh_gate_base_ssid` or `vtun_base_ssid`; suffix from factory MAC if `ssid_suffix_enable` | `mesh_gate_base_ssid`, `vtun_base_ssid`, `ssid_suffix_enable` | not restored by the drift check, so a Wireless-page edit sticks and LuCI shows Revert. A mesh11sd config rebuild or restore_all writes it again from those options. Optional custom suffix: `ssid_suffix` |
-| `wifi-iface` AP `encryption` / `key` (LAN APs) | sae / sae-mixed+aes / psk2+aes / owe / none | `mesh_gate_encryption`, `mesh_gate_key` | those options | managed (already in mesh11sd) |
+| `wifi-iface` AP `encryption` / `key` (LAN APs) | written at a mesh11sd config rebuild: sae / sae-mixed+aes / psk2+aes / owe / none | `mesh_gate_encryption`, `mesh_gate_key` | those options | not restored by the drift check, so a Wireless-page edit sticks and LuCI shows Revert. A mesh11sd config rebuild or restore_all writes them again from those options |
 | `wifi-iface` AP `encryption` / `key` (vxradio) | same codes | `vtun_gate_encryption`, `vtun_gate_key` (section first created with `none`, then overwritten) | those options | managed (already in mesh11sd) |
 | `wifi-iface` AP `ifname` | `phyN-apI` if unset | generated | none | leave to user once set |
 | `wifi-iface` AP `macaddr` | indexed locally-administered MAC if unset and `commit_all=0` | derived from factory MAC | none | not managed: indexed afresh each start, never committed (v7) |
@@ -111,9 +111,10 @@ These stay in `mesh_params`; they are not copied into wireless/network.
 Note: if `mesh_gate_base_ssid` is unset, v8 uses `MeshGate` for every
 non-vtun AP SSID, unless `keep_system_ssids` is 1, which keeps the
 SSIDs from the wireless config (suffix still added). After the
-configuration has been built, a later SSID change on the Wireless
-page is left as it is, so the 2.4 GHz and 5 GHz APs can have
-different names. Encryption, key and disabled stay managed.
+configuration has been built, a later change on the Wireless page
+to a LAN AP `ssid`, `disabled`, `encryption` or `key` is left as
+it is, so each band can differ. VTunnel (`vxradio`) options stay
+managed and are still restored by the drift check.
 
 ### network
 
@@ -218,10 +219,11 @@ Already present for the rest of the wanted list: `country`,
 - `commit_all` writes `mesh11sd`, `wireless`, `dhcp`, `network`,
   `firewall` and `system`. Selective restore should touch only the
   rows marked managed or moved, not a wholesale copy of those files.
-- An AP `ssid` changed on the Wireless page is left as it is. LuCI
-  shows Revert while wireless differs from its portal copy. Revert
-  (restore_all) or a mesh11sd config rebuild writes the SSIDs from
-  the mesh11sd config again.
+- A LAN AP `ssid`, `disabled`, `encryption` or `key` changed on the
+  Wireless page is left as it is. LuCI shows Revert while wireless
+  differs from its portal copy. Revert (restore_all) or a mesh11sd
+  config rebuild writes those options from the mesh11sd config again.
+  VTunnel (`vxradio`) options stay managed.
 - Role flips (portal ↔ peer) rewrite `$net.proto`, dhcp server/ignore
   and ULA assign at runtime. Those stay managed even when LuCI is left
   enabled; they are not user knobs.
