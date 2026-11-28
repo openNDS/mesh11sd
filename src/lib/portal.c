@@ -1651,14 +1651,85 @@ static int addr_is_gateway_ula(const char *addr)
 	return n >= 3 && strcmp(addr + n - 3, "::1") == 0;
 }
 
+/* Subnets mesh11sd has used this boot (own hints and portal subnets it
+ * has added addresses on). Kept in tmpdir so a restart still knows them.
+ * Other subnets on the same ULA /48 (e.g. apmond's collector prefix)
+ * are left alone. */
+#define USED_SUBNETS_MAX 16
+#define USED_SUBNETS_FILE MESH11SD_TMPDIR "/used_ula_subnets"
+
+static char used_subnets[USED_SUBNETS_MAX][8];
+static int used_subnet_count;
+static int used_subnets_loaded;
+
+static int subnet_in_used(const char *sub)
+{
+	int i;
+
+	if (!sub || !sub[0])
+		return 0;
+	for (i = 0; i < used_subnet_count; i++)
+		if (hextet_eq(used_subnets[i], sub))
+			return 1;
+	return 0;
+}
+
+static void remember_used_subnet(const char *sub)
+{
+	FILE *f;
+
+	if (!sub || !sub[0] || subnet_in_used(sub))
+		return;
+	if (used_subnet_count >= USED_SUBNETS_MAX)
+		return;
+	snprintf(used_subnets[used_subnet_count++], 8, "%s", sub);
+	f = fopen(USED_SUBNETS_FILE, "a");
+	if (f) {
+		fprintf(f, "%s\n", sub);
+		fclose(f);
+	}
+}
+
+static void load_used_subnets(void)
+{
+	FILE *f;
+	char line[16];
+
+	if (used_subnets_loaded)
+		return;
+	used_subnets_loaded = 1;
+	f = fopen(USED_SUBNETS_FILE, "r");
+	if (!f)
+		return;
+	while (used_subnet_count < USED_SUBNETS_MAX && fgets(line, sizeof(line), f)) {
+		line[strcspn(line, "\r\n")] = '\0';
+		if (line[0] && !subnet_in_used(line))
+			snprintf(used_subnets[used_subnet_count++], 8, "%s", line);
+	}
+	fclose(f);
+}
+
+/* 1 if this is a subnet mesh11sd uses or has used: this node's lan or
+ * vtun hint, or a portal subnet already remembered. */
+static int subnet_used_by_mesh11sd(const char *sub, const char *own_sub,
+				  const char *own_vxsub)
+{
+	if (!sub || !sub[0])
+		return 0;
+	if (hextet_eq(sub, own_sub) || hextet_eq(sub, own_vxsub))
+		return 1;
+	return subnet_in_used(sub);
+}
+
 /* Remove stale mesh11sd-owned ULAs (wrong-subnet ::1 / EUI64) relative to
  * the current portal. Leaves kernel_ra alone. On a peer, also drop any
  * leftover global ::1 (netifd ip6assign on a reverted ula_prefix). An empty
  * want_subnet means every mesh-owned address on ula_base is stale.
  *
- * mesh11sd only ever adds a ::1 on this node's own lan or vtun subnet hint
- * (own_sub, own_vxsub), so a ::1 on any other subnet belongs to something
- * else (e.g. the apmond collector address) and is left alone. */
+ * mesh11sd only adds a ::1 or EUI-64 on this node's own lan or vtun
+ * subnet hint (own_sub, own_vxsub) or on a portal subnet it has used, so
+ * an address on any other subnet belongs to something else (e.g. the
+ * apmond collector prefix) and is left alone. */
 static void cleanup_stale_bridge_ulas(struct mesh_ctx *ctx, const char *dev,
 				     const char *want_subnet, int is_portal,
 				     const char *own_sub, const char *own_vxsub)
@@ -1676,6 +1747,11 @@ static void cleanup_stale_bridge_ulas(struct mesh_ctx *ctx, const char *dev,
 	have_eui = (bridge_mac(dev, mac, sizeof(mac)) == 0 &&
 		    eui64_from_mac(mac, eui, sizeof(eui)) == 0);
 	snprintf(prefix_match, sizeof(prefix_match), "inet6 %s:", ctx->ula_base);
+
+	load_used_subnets();
+	remember_used_subnet(own_sub);
+	remember_used_subnet(own_vxsub);
+	remember_used_subnet(want_subnet);
 
 	if (mesh_run_capture(argv, out, sizeof(out)) != 0)
 		return;
@@ -1707,12 +1783,15 @@ static void cleanup_stale_bridge_ulas(struct mesh_ctx *ctx, const char *dev,
 					     old_subnet, sizeof(old_subnet)) == 0) {
 			keep = (want_subnet && want_subnet[0] &&
 				hextet_eq(old_subnet, want_subnet));
-			/* mesh11sd-owned: our EUI-64 or a portal ::1 */
-			if (is_gw && (hextet_eq(old_subnet, own_sub) ||
-				      hextet_eq(old_subnet, own_vxsub)))
-				owned = 1;
-			if (have_eui && eui[0] && strstr(addr_only, eui))
-				owned = 1;
+			/* mesh11sd-owned: a portal ::1 or our EUI-64, only
+			 * on a subnet mesh11sd uses or has used. */
+			if (subnet_used_by_mesh11sd(old_subnet, own_sub,
+						    own_vxsub)) {
+				if (is_gw)
+					owned = 1;
+				if (have_eui && eui[0] && strstr(addr_only, eui))
+					owned = 1;
+			}
 		}
 		if (owned && !keep) {
 			if (ipv6_addr_del(dev, addr) == 0) {

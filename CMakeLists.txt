@@ -5,9 +5,16 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 add_compile_options(-Wall -Wextra -D_GNU_SOURCE)
 
-set(MESH11SD_PACKAGE_VERSION "8.0.0_beta1" CACHE STRING "Package version string")
+set(MESH11SD_VERSION "8.0.0_beta1" CACHE STRING "Upstream version string")
+set(MESH11SD_PACKAGE_VERSION "${MESH11SD_VERSION}" CACHE STRING "Package version, including the release")
 if(NOT DEFINED MESH11SD_BUILD_COMMIT)
 	set(MESH11SD_BUILD_COMMIT "")
+endif()
+if(MESH11SD_BUILD_COMMIT STREQUAL "" AND EXISTS "${CMAKE_SOURCE_DIR}/.build_commit")
+	file(STRINGS "${CMAKE_SOURCE_DIR}/.build_commit" MESH11SD_BUILD_COMMIT LIMIT_COUNT 1)
+	if(MESH11SD_BUILD_COMMIT MATCHES "Format")
+		set(MESH11SD_BUILD_COMMIT "")
+	endif()
 endif()
 if(MESH11SD_BUILD_COMMIT STREQUAL "" AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
 	execute_process(COMMAND git rev-parse --short HEAD
@@ -50,7 +57,8 @@ set(MESH11SD_SOURCES
 add_executable(mesh11sd ${MESH11SD_SOURCES})
 target_include_directories(mesh11sd PRIVATE src/lib)
 target_compile_definitions(mesh11sd PRIVATE
-	MESH11SD_VERSION="${MESH11SD_PACKAGE_VERSION}"
+	MESH11SD_VERSION="${MESH11SD_VERSION}"
+	MESH11SD_PACKAGE_VERSION="${MESH11SD_PACKAGE_VERSION}"
 	MESH11SD_BUILD_COMMIT="${MESH11SD_BUILD_COMMIT}")
 target_link_libraries(mesh11sd ubus ubox blobmsg_json)
 install(TARGETS mesh11sd RUNTIME DESTINATION sbin)

@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -459,6 +460,115 @@ static void read_txpower(struct mesh_ctx *ctx, char *out, size_t outlen)
 	}
 }
 
+
+#ifndef MESH11SD_PACKAGE_VERSION
+#define MESH11SD_PACKAGE_VERSION MESH11SD_VERSION
+#endif
+#ifndef MESH11SD_BUILD_COMMIT
+#define MESH11SD_BUILD_COMMIT "unknown"
+#endif
+
+/* Running vs installed binary, as apmond does: hash /proc/<pid>/exe
+ * once when the daemon starts, and re-hash /usr/sbin/mesh11sd only
+ * when its mtime or size changes. Status (CLI or ubus) reads the
+ * running hash from tmpdir, because those processes are not the
+ * daemon. The path is built here, before sha256sum runs, so
+ * /proc/self/exe is not the child. */
+static time_t installed_mtime;
+static off_t installed_size = -1;
+static char installed_sha256[65];
+static int identity_logged;
+
+static int hash_installed(char *out, size_t outlen)
+{
+	struct stat st;
+
+	if (stat(MESH11SD_SBIN, &st) != 0) {
+		if (out && outlen)
+			out[0] = '\0';
+		installed_size = -1;
+		installed_sha256[0] = '\0';
+		return -1;
+	}
+	if (st.st_mtime == installed_mtime && st.st_size == installed_size &&
+	    installed_sha256[0]) {
+		if (out && outlen)
+			snprintf(out, outlen, "%s", installed_sha256);
+		return 0;
+	}
+	installed_mtime = st.st_mtime;
+	installed_size = st.st_size;
+	if (mesh_sha256_file(MESH11SD_SBIN, installed_sha256,
+			     sizeof(installed_sha256)) != 0) {
+		installed_sha256[0] = '\0';
+		if (out && outlen)
+			out[0] = '\0';
+		return -1;
+	}
+	if (out && outlen)
+		snprintf(out, outlen, "%s", installed_sha256);
+	return 0;
+}
+
+void mesh_identity_init(struct mesh_ctx *ctx)
+{
+	char running[65] = "";
+	char exe[64];
+
+	mesh_mkdir_p(MESH11SD_TMPDIR);
+	/* Use this process's pid, not /proc/self/exe: sha256sum is a
+	 * child, and /proc/self/exe in that child is sha256sum. */
+	snprintf(exe, sizeof(exe), "/proc/%ld/exe", (long)getpid());
+	if (mesh_sha256_file(exe, running, sizeof(running)) != 0) {
+		mesh_log_info(ctx, "cannot hash the running binary %s", exe);
+		unlink(MESH11SD_RUNNING_SHA);
+	} else {
+		mesh_file_write(MESH11SD_RUNNING_SHA, running);
+	}
+	hash_installed(NULL, 0);
+	identity_logged = 0;
+	mesh_identity_refresh(ctx);
+}
+
+void mesh_identity_refresh(struct mesh_ctx *ctx)
+{
+	char running[65] = "";
+	FILE *f;
+
+	hash_installed(NULL, 0);
+	f = fopen(MESH11SD_RUNNING_SHA, "r");
+	if (f) {
+		if (!fgets(running, sizeof(running), f))
+			running[0] = '\0';
+		fclose(f);
+		/* trim newline if mesh_file_write added none; keep 64 chars */
+		running[strcspn(running, "\r\n")] = '\0';
+	}
+	if (!identity_logged && running[0] && installed_sha256[0] &&
+	    strcmp(running, installed_sha256) != 0) {
+		mesh_log_notice(ctx,
+				"%s has changed since mesh11sd started: restart mesh11sd to run it",
+				MESH11SD_SBIN);
+		identity_logged = 1;
+	}
+}
+
+void mesh_identity_status(char *running, size_t rlen, char *installed, size_t ilen)
+{
+	FILE *f;
+
+	if (running && rlen) {
+		running[0] = '\0';
+		f = fopen(MESH11SD_RUNNING_SHA, "r");
+		if (f) {
+			if (fgets(running, (int)rlen, f))
+				running[strcspn(running, "\r\n")] = '\0';
+			fclose(f);
+		}
+	}
+	hash_installed(installed, ilen);
+}
+
 int mesh_cli_status(struct mesh_ctx *ctx)
 {
 	char procd[64];
@@ -466,8 +576,11 @@ int mesh_cli_status(struct mesh_ctx *ctx)
 	char txpower[64] = "";
 	char loop_interval[32] = "";
 	char checksum[80] = "";
+	char running_sha[80] = "";
+	char installed_sha[80] = "";
 	int i;
 	int any_iface = 0;
+	int binary_restart = 0;
 
 	mesh_ctx_load_setup(ctx);
 	mesh_get_mesh_iflist(ctx);
@@ -531,21 +644,19 @@ int mesh_cli_status(struct mesh_ctx *ctx)
 	read_procd_status(procd, sizeof(procd));
 	mesh_get_node_type_code(ctx, node_type, sizeof(node_type));
 	read_txpower(ctx, txpower, sizeof(txpower));
-	/* v7: checksum=$(sha256sum /usr/sbin/mesh11sd | awk '{printf "%s", $1}') */
-	{
-		char sumout[128] = "";
-		char *sargv[] = { "sha256sum", "/usr/sbin/mesh11sd", NULL };
-		checksum[0] = '\0';
-		if (mesh_run_capture(sargv, sumout, sizeof(sumout)) == 0)
-			sscanf(sumout, "%79s", checksum);
-		if (!checksum[0]) {
-			char *self[] = { "sha256sum", "/proc/self/exe", NULL };
-			if (mesh_run_capture(self, sumout, sizeof(sumout)) == 0)
-				sscanf(sumout, "%79s", checksum);
-		}
-		if (!checksum[0])
-			snprintf(checksum, sizeof(checksum), "unknown");
-	}
+	/* Installed hash is sha256 of /usr/sbin/mesh11sd (v7 checksum).
+	 * The running hash is the daemon's /proc/<pid>/exe, saved at start. */
+	mesh_identity_status(running_sha, sizeof(running_sha),
+			     installed_sha, sizeof(installed_sha));
+	if (installed_sha[0])
+		snprintf(checksum, sizeof(checksum), "%s", installed_sha);
+	else if (running_sha[0])
+		snprintf(checksum, sizeof(checksum), "%s", running_sha);
+	else
+		snprintf(checksum, sizeof(checksum), "unknown");
+	if (running_sha[0] && installed_sha[0] &&
+	    strcmp(running_sha, installed_sha) != 0)
+		binary_restart = 1;
 	if (!strcmp(procd, "running") &&
 	    access(MESH11SD_TMPDIR "/loop_interval", R_OK) == 0) {
 		FILE *f = fopen(MESH11SD_TMPDIR "/loop_interval", "r");
@@ -561,8 +672,13 @@ int mesh_cli_status(struct mesh_ctx *ctx)
 
 	puts("{");
 	puts("  \"setup\": {");
+	mesh_json_field("    ", "package_version", MESH11SD_PACKAGE_VERSION, 0);
 	mesh_json_field("    ", "version", MESH11SD_VERSION, 0);
+	mesh_json_field("    ", "build_commit", MESH11SD_BUILD_COMMIT, 0);
 	mesh_json_field("    ", "checksum", checksum, 0);
+	mesh_json_field("    ", "running_sha256", running_sha[0] ? running_sha : "", 0);
+	mesh_json_field("    ", "installed_sha256", installed_sha[0] ? installed_sha : "", 0);
+	mesh_json_field_int("    ", "binary_restart_needed", binary_restart, 0);
 	mesh_json_field_int("    ", "enabled", ctx->enabled, 0);
 	mesh_json_field("    ", "procd_status", procd, 0);
 	mesh_json_field("    ", "node_type", node_type, 0);

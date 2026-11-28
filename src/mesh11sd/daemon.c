@@ -219,6 +219,7 @@ int mesh_daemon_run(struct mesh_ctx *ctx)
 	snprintf(ctx->last_state, sizeof(ctx->last_state), "initial");
 	mesh_ctx_load_setup(ctx);
 	mesh_write_running_setup(ctx);
+	mesh_identity_init(ctx);
 	mesh_run_capture(nft_argv, NULL, 0);
 	ensure_factory_mac(ctx);
 	unlink(MESH11SD_TMPDIR "/last_mac_indexed");
@@ -530,6 +531,7 @@ int mesh_daemon_run(struct mesh_ctx *ctx)
 			}
 		}
 
+		mesh_identity_refresh(ctx);
 		mesh_block_bridge_loops(ctx);
 		mesh_pin_active_portal_arp(ctx);
 		mesh_cpe_discovery_rule(ctx);

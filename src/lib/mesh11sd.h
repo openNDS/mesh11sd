@@ -158,6 +158,20 @@ int mesh_sysfs_read_int(const char *path, int *out);
 int mesh_sysfs_write_int_if_changed(const char *path, int want); /* 0=same, 1=wrote, -1=err */
 int mesh_sha256_hex(const char *in, char *out, size_t outlen);
 int mesh_sha256_hex_echo(const char *in, char *out, size_t outlen); /* v7 echo|sha256sum */
+int mesh_sha256_file(const char *path, char *out, size_t outlen);
+
+/* Running vs installed binary (apmond-style). The daemon hashes
+ * /proc/<pid>/exe once at start and writes it to tmpdir; status
+ * reads that for the running hash, and hashes /usr/sbin/mesh11sd
+ * for the installed hash. The path is built before calling
+ * sha256sum, because /proc/self/exe in the child is sha256sum. */
+#ifndef MESH11SD_SBIN
+#define MESH11SD_SBIN "/usr/sbin/mesh11sd"
+#endif
+#define MESH11SD_RUNNING_SHA MESH11SD_TMPDIR "/running_sha256"
+void mesh_identity_init(struct mesh_ctx *ctx);
+void mesh_identity_refresh(struct mesh_ctx *ctx);
+void mesh_identity_status(char *running, size_t rlen, char *installed, size_t ilen);
 int mesh_portal_hint_check(const char *ula, const char *mac);
 int mesh_is_installed(const char *package);
 int mesh_check_package_any(const char *const *names, int *installed_flags);
