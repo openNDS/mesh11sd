@@ -65,6 +65,7 @@ static int warned_count;
 
 static int portal_ready;
 static int role_change_logged;
+static int change_wait_logged;
 
 static const char *const MANAGED_PKGS[] = {
 	"wireless", "network", "dhcp", "firewall", NULL
@@ -1128,17 +1129,22 @@ int mesh_managed_pass(struct mesh_ctx *ctx, int auto_config_done)
 			return 0;
 		}
 		settled = file_age("/etc/config/mesh11sd") >= SETTLE_SECS;
-		if (mesh11sd_config_changed() && settled && !luci_apply_pending()) {
-			if (!role_changed()) {
-				rebuild_portal(ctx, "mesh11sd config changed", 1, 0,
-					       !fixed_role(ctx) || vtun_ap_missing(ctx));
-				return 0;
-			}
+		if (!mesh11sd_config_changed()) {
+			change_wait_logged = 0;
+		} else if (role_changed()) {
 			/* mesh_managed_startup builds the new role */
 			if (!role_change_logged) {
 				mesh_log_notice(ctx, "option portal_detect changed to another role - reboot to apply");
 				role_change_logged = 1;
 			}
+		} else if (settled && !luci_apply_pending()) {
+			change_wait_logged = 0;
+			rebuild_portal(ctx, "mesh11sd config changed", 1, 0,
+				       !fixed_role(ctx) || vtun_ap_missing(ctx));
+			return 0;
+		} else if (!change_wait_logged) {
+			mesh_log_notice(ctx, "mesh11sd config changed - applying it once the LuCI apply has settled");
+			change_wait_logged = 1;
 		}
 	}
 
