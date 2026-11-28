@@ -35,6 +35,9 @@ mesh11sd (8.0.0~beta1)
   * Add - status shows package_version, build_commit, running_sha256 and installed_sha256 (the running hash is taken from /proc/self/exe when the daemon starts; checksum remains the installed hash) and binary_restart_needed when they differ [bluewavenet]
   * Fix - leave EUI-64 ULAs on a subnet mesh11sd has not used (e.g. apmond's collector prefix) alone, the same way ::1 addresses on other subnets are already left alone [bluewavenet]
   * Fix - running_sha256 is the daemon's own binary: hash /proc/<pid>/exe at start (the path is built before calling sha256sum, so /proc/self/exe is not sha256sum itself) [bluewavenet]
+  * Fix - on a fixed role (portal_detect 3, 4 and 5) a change in the mesh11sd config no longer replaces the portal copies of wireless, network, dhcp and firewall: they stay the role's built baseline, so LuCI can show the node as modified and offer Revert. Managed options are compared with a copy in tmpfs taken when the configuration is built [bluewavenet]
+  * Fix - a changed mesh11sd config on a running fixed role applies with wifi reload instead of wifi down and up, and the network is reloaded only once and only when its config changed, so a new AP SSID no longer takes the bridge down [bluewavenet]
+  * Change - portal copies are written only when their content differs, to save flash writes [bluewavenet]
 
  -- Rob White <rob@blue-wave.net>  Tue, 10 Nov 2026 19:30:00 +0000
 

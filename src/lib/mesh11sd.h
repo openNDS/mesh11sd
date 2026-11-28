@@ -121,6 +121,7 @@ struct mesh_ctx {
 	int network_restart;
 	int firstloop;
 	int changed;
+	int soft_wifi;		/* mesh_restart_mesh: wifi reload, not down and up */
 	int macfixup;
 	int daemon_startup;
 	int reboot_on_error;
@@ -381,7 +382,7 @@ int mesh_cli_revert_all(struct mesh_ctx *ctx, int argc, char **argv);
 int mesh_cli_restore_all(struct mesh_ctx *ctx, int argc, char **argv);
 void mesh_restore_defaults(int keep_own);     /* stock configs back, portal copies gone */
 int mesh_maybe_silent_commit_all(struct mesh_ctx *ctx);
-int mesh_commit_portal_config(struct mesh_ctx *ctx); /* auto_config=1, before detection */
+int mesh_commit_portal_config(struct mesh_ctx *ctx, int new_base); /* auto_config=1, before detection */
 
 /* managed: keep LuCI usable (docs/LUCI-DESIGN.md) */
 int mesh_managed_mode(struct mesh_ctx *ctx);

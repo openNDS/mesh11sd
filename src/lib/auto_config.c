@@ -392,7 +392,9 @@ int mesh_restart_mesh(struct mesh_ctx *ctx)
 	 * On a multi-radio wiphy, setting rts after 5g is up breaks assoc. */
 	mesh_mobility_settings(ctx, "phy");
 	{
-		char *argv[] = { "wifi", NULL };
+		/* plain wifi is down, network reload, up: the bridge goes
+		 * down too. wifi reload applies only what changed. */
+		char *argv[] = { "wifi", ctx->soft_wifi ? "reload" : NULL, NULL };
 		mesh_run_capture(argv, NULL, 0);
 	}
 	/* Shared-wiphy (mt7996e): do not write phy/bridge/mesh_param

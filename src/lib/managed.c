@@ -212,12 +212,61 @@ int mesh_write_portal_copies(struct mesh_ctx *ctx, const char *const *pkgs)
 		portal_copy_path(pkgs[i], dst, sizeof(dst));
 		if (access(src, R_OK) != 0)
 			continue;
+		if (files_equal(src, dst))
+			continue;	/* no flash write for the same content */
 		if (copy_file(src, dst) != 0) {
 			mesh_log_err(ctx, "Unable to write %s", dst);
 			rc = -1;
 		}
 	}
 	return rc;
+}
+
+/* Modes 3, 4 and 5: each fixed role has one built baseline. */
+static int fixed_role(struct mesh_ctx *ctx)
+{
+	return ctx->portal_detect == 3 || ctx->portal_detect == 4 ||
+	       ctx->portal_detect == 5;
+}
+
+/*
+ * The file the managed options are compared with. In modes 0 and 1 it is
+ * the portal copy. On a fixed role the portal copy stays the role's built
+ * baseline (the app compares it with flash to offer Revert), so a change
+ * made through the mesh11sd config, such as a new AP SSID, would look like
+ * drift from it. Those roles compare with a copy in tmpfs instead, taken
+ * when the configuration is built, or at the first pass after a boot.
+ */
+static void drift_ref(struct mesh_ctx *ctx, const char *pkg,
+		      char *dir, size_t dlen, char *name, size_t nlen)
+{
+	if (fixed_role(ctx)) {
+		snprintf(dir, dlen, "%s", WORKDIR);
+		snprintf(name, nlen, "ref_%s", pkg);
+	} else {
+		snprintf(dir, dlen, "/etc/config");
+		snprintf(name, nlen, "%s" PORTAL_SUFFIX, pkg);
+	}
+}
+
+static void drift_ref_take(struct mesh_ctx *ctx, int only_if_missing)
+{
+	int i;
+
+	if (!fixed_role(ctx))
+		return;
+	for (i = 0; MANAGED_PKGS[i]; i++) {
+		char dir[64], name[80], live[96], ref[160];
+
+		drift_ref(ctx, MANAGED_PKGS[i], dir, sizeof(dir), name, sizeof(name));
+		snprintf(live, sizeof(live), "/etc/config/%s", MANAGED_PKGS[i]);
+		snprintf(ref, sizeof(ref), "%s/%s", dir, name);
+		if (access(live, R_OK) != 0)
+			continue;
+		if (only_if_missing && access(ref, R_OK) == 0)
+			continue;
+		copy_file(live, ref);
+	}
 }
 
 static int portal_copies_present(void)
@@ -640,11 +689,13 @@ static void reload_package(struct mesh_ctx *ctx, const char *pkg)
 /* Returns 1 if the package was changed and reloaded. */
 static int check_package(struct mesh_ctx *ctx, const char *pkg)
 {
-	char live[96], copy[128], work[64], workpath[160], tmp[128];
+	char live[96], copy[160], work[64], workpath[160], tmp[128];
+	char refdir[64], refname[80];
 	int np, nl, i, restored = 0;
 
+	drift_ref(ctx, pkg, refdir, sizeof(refdir), refname, sizeof(refname));
 	snprintf(live, sizeof(live), "/etc/config/%s", pkg);
-	portal_copy_path(pkg, copy, sizeof(copy));
+	snprintf(copy, sizeof(copy), "%s/%s", refdir, refname);
 	if (access(copy, R_OK) != 0 || access(live, R_OK) != 0)
 		return 0;
 	if (files_equal(live, copy))
@@ -660,8 +711,7 @@ static int check_package(struct mesh_ctx *ctx, const char *pkg)
 	if (copy_file(live, workpath) != 0)
 		return 0;
 
-	snprintf(tmp, sizeof(tmp), "%s" PORTAL_SUFFIX, pkg);
-	np = load_show("/etc/config", tmp, portal_tab);
+	np = load_show(refdir, refname, portal_tab);
 	nl = load_show(WORKDIR, work, live_tab);
 	if (np < 0 || nl < 0) {
 		mesh_log_warn(ctx, "Unable to read %s or its portal copy", live);
@@ -936,8 +986,11 @@ void mesh_apply_autostartup_uci(struct mesh_ctx *ctx)
 
 /* ---- portal configuration build (decisions 3 and 4) ---- */
 
+/* new_base: write the portal copies of all the managed files as the new
+ * baseline. Without it only the mesh11sd copy is kept up to date, so
+ * a fixed role's baseline stays as it was first built. */
 static void rebuild_portal(struct mesh_ctx *ctx, const char *reason,
-			   int in_loop, int auto_config_done)
+			   int in_loop, int auto_config_done, int new_base)
 {
 	int i, restage_peer = 0, auto_role;
 
@@ -979,13 +1032,21 @@ static void rebuild_portal(struct mesh_ctx *ctx, const char *reason,
 		mesh_vtunnel_preconfigure(ctx);
 		restage_peer = 1;
 	}
+	/* A running fixed role applies the change with wifi reload, not the
+	 * wifi down and up of a first build, so the bridge stays up. */
+	ctx->soft_wifi = in_loop && fixed_role(ctx);
 	if ((!auto_config_done || restage_peer) && mesh_auto_config(ctx) != 0) {
+		ctx->soft_wifi = 0;
 		mesh_log_err(ctx, "Portal configuration not committed: auto config failed");
 		if (restage_peer)
 			mesh_peer_stage_uci(ctx);
 		return;
 	}
-	mesh_commit_portal_config(ctx);
+	if (ctx->soft_wifi)
+		mesh_network_mark_applied();	/* that reload has just applied it */
+	ctx->soft_wifi = 0;
+	mesh_commit_portal_config(ctx, new_base);
+	drift_ref_take(ctx, 0);
 	if (restage_peer)
 		mesh_peer_stage_uci(ctx);
 	backoff_reset();
@@ -1000,12 +1061,10 @@ static void rebuild_portal(struct mesh_ctx *ctx, const char *reason,
 	} else if (in_loop && auto_role && !strcmp(ctx->detected_state, "portal")) {
 		mesh_portal_reapply(ctx);
 	} else {
-		char *nr[] = { "/sbin/service", "network", "reload", NULL };
 		char *dns[] = { "/sbin/service", "dnsmasq", "restart", NULL };
 		char *fw[] = { "/sbin/service", "firewall", "reload", NULL };
 
-		run_quiet(nr);
-		mesh_network_mark_applied();
+		mesh_network_reload_if_changed(ctx, "portal rebuild");
 		run_quiet(dns);
 		run_quiet(fw);
 	}
@@ -1042,34 +1101,37 @@ int mesh_managed_pass(struct mesh_ctx *ctx, int auto_config_done)
 		portal_ready = 1;
 		if (!portal_copies_present()) {
 			rebuild_portal(ctx, "no portal copy found (new or upgraded node)",
-				       0, auto_config_done);
+				       0, auto_config_done, 1);
 			return 0;
 		}
 		if (mesh11sd_config_changed()) {
 			rebuild_portal(ctx, "mesh11sd config changed", 0,
-				       auto_config_done);
+				       auto_config_done,
+				       !fixed_role(ctx) || vtun_ap_missing(ctx));
 			return 0;
 		}
 		if (portal_base_has_peer_lan(ctx)) {
 			rebuild_portal(ctx, "the committed lan has peer settings", 0,
-				       auto_config_done);
+				       auto_config_done, 1);
 			return 0;
 		}
 		if (vtun_ap_missing(ctx)) {
 			rebuild_portal(ctx, "vtun is enabled but there is no VTunnel AP", 0,
-				       auto_config_done);
+				       auto_config_done, 1);
 			return 0;
 		}
 		/* fall through: restore anything changed while stopped */
+		drift_ref_take(ctx, 1);
 	} else {
 		if (!portal_copies_present()) {
-			rebuild_portal(ctx, "portal copy missing or unreadable", 1, 0);
+			rebuild_portal(ctx, "portal copy missing or unreadable", 1, 0, 1);
 			return 0;
 		}
 		settled = file_age("/etc/config/mesh11sd") >= SETTLE_SECS;
 		if (mesh11sd_config_changed() && settled && !luci_apply_pending()) {
 			if (!role_changed()) {
-				rebuild_portal(ctx, "mesh11sd config changed", 1, 0);
+				rebuild_portal(ctx, "mesh11sd config changed", 1, 0,
+					       !fixed_role(ctx) || vtun_ap_missing(ctx));
 				return 0;
 			}
 			/* mesh_managed_startup builds the new role */
