@@ -161,9 +161,10 @@ int mesh_sha256_hex_echo(const char *in, char *out, size_t outlen); /* v7 echo|s
 int mesh_sha256_file(const char *path, char *out, size_t outlen);
 
 /* Running vs installed binary (apmond-style). The daemon hashes
- * /proc/self/exe once at start and writes it to tmpdir; status reads
- * that for the running hash, and hashes /usr/sbin/mesh11sd for the
- * installed hash. */
+ * /proc/<pid>/exe once at start and writes it to tmpdir; status
+ * reads that for the running hash, and hashes /usr/sbin/mesh11sd
+ * for the installed hash. The path is built before calling
+ * sha256sum, because /proc/self/exe in the child is sha256sum. */
 #ifndef MESH11SD_SBIN
 #define MESH11SD_SBIN "/usr/sbin/mesh11sd"
 #endif

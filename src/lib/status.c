@@ -468,10 +468,12 @@ static void read_txpower(struct mesh_ctx *ctx, char *out, size_t outlen)
 #define MESH11SD_BUILD_COMMIT "unknown"
 #endif
 
-/* Running vs installed binary, as apmond does: hash /proc/self/exe once
- * when the daemon starts, and re-hash /usr/sbin/mesh11sd only when its
- * mtime or size changes. Status (CLI or ubus) reads the running hash
- * from tmpdir, because those processes are not the daemon. */
+/* Running vs installed binary, as apmond does: hash /proc/<pid>/exe
+ * once when the daemon starts, and re-hash /usr/sbin/mesh11sd only
+ * when its mtime or size changes. Status (CLI or ubus) reads the
+ * running hash from tmpdir, because those processes are not the
+ * daemon. The path is built here, before sha256sum runs, so
+ * /proc/self/exe is not the child. */
 static time_t installed_mtime;
 static off_t installed_size = -1;
 static char installed_sha256[65];
@@ -511,10 +513,14 @@ static int hash_installed(char *out, size_t outlen)
 void mesh_identity_init(struct mesh_ctx *ctx)
 {
 	char running[65] = "";
+	char exe[64];
 
 	mesh_mkdir_p(MESH11SD_TMPDIR);
-	if (mesh_sha256_file("/proc/self/exe", running, sizeof(running)) != 0) {
-		mesh_log_info(ctx, "cannot hash the running binary /proc/self/exe");
+	/* Use this process's pid, not /proc/self/exe: sha256sum is a
+	 * child, and /proc/self/exe in that child is sha256sum. */
+	snprintf(exe, sizeof(exe), "/proc/%ld/exe", (long)getpid());
+	if (mesh_sha256_file(exe, running, sizeof(running)) != 0) {
+		mesh_log_info(ctx, "cannot hash the running binary %s", exe);
 		unlink(MESH11SD_RUNNING_SHA);
 	} else {
 		mesh_file_write(MESH11SD_RUNNING_SHA, running);
@@ -639,7 +645,7 @@ int mesh_cli_status(struct mesh_ctx *ctx)
 	mesh_get_node_type_code(ctx, node_type, sizeof(node_type));
 	read_txpower(ctx, txpower, sizeof(txpower));
 	/* Installed hash is sha256 of /usr/sbin/mesh11sd (v7 checksum).
-	 * The running hash is the daemon's /proc/self/exe, saved at start. */
+	 * The running hash is the daemon's /proc/<pid>/exe, saved at start. */
 	mesh_identity_status(running_sha, sizeof(running_sha),
 			     installed_sha, sizeof(installed_sha));
 	if (installed_sha[0])

@@ -34,6 +34,7 @@ mesh11sd (8.0.0~beta1)
   * Change - with auto_config 1, also commit the fixed-role configuration (portal_detect 3, 4 and 5) once, with the portal copies, so LuCI shows the real state; a change of portal_detect to or from a fixed role restores the stock configuration at the next start and builds the new role from it [bluewavenet]
   * Add - status shows package_version, build_commit, running_sha256 and installed_sha256 (the running hash is taken from /proc/self/exe when the daemon starts; checksum remains the installed hash) and binary_restart_needed when they differ [bluewavenet]
   * Fix - leave EUI-64 ULAs on a subnet mesh11sd has not used (e.g. apmond's collector prefix) alone, the same way ::1 addresses on other subnets are already left alone [bluewavenet]
+  * Fix - running_sha256 is the daemon's own binary: hash /proc/<pid>/exe at start (the path is built before calling sha256sum, so /proc/self/exe is not sha256sum itself) [bluewavenet]
 
  -- Rob White <rob@blue-wave.net>  Tue, 10 Nov 2026 19:30:00 +0000
 
