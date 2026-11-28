@@ -352,6 +352,7 @@ int mesh_daemon_run(struct mesh_ctx *ctx)
 						char *fw[] = { "/sbin/service", "firewall", "restart", NULL };
 						mesh_run_capture(nr, NULL, 0);
 						mesh_network_mark_applied();
+						mesh_wifi_check_after(ctx, "auto config network reload");
 						mesh_move_ethernet_to_vxlan_bridge(ctx);
 						mesh_run_capture(dns, NULL, 0);
 						mesh_run_capture(fw, NULL, 0);
@@ -380,6 +381,7 @@ int mesh_daemon_run(struct mesh_ctx *ctx)
 
 				mesh_log_notice(ctx, "wireless MAC addresses changed, reloading wifi");
 				mesh_run_capture(wr, NULL, 0);
+				mesh_wait_for_wifi_enabled(ctx);
 			}
 		}
 

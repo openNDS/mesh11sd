@@ -654,6 +654,7 @@ int mesh_network_reload_if_changed(struct mesh_ctx *ctx, const char *who)
 	mesh_watchdog_log(ctx);
 	mesh_run_capture(argv, NULL, 0);
 	mesh_network_mark_applied();
+	mesh_wifi_check_after(ctx, who);
 	return 1;
 }
 

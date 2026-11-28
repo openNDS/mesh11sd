@@ -998,14 +998,18 @@ int mesh_create_vxlan_if(struct mesh_ctx *ctx)
 		/* Trunk peer: DHCP on vtunlan started before the vxlan joined
 		 * the bridge and udhcpc may have given up, so ask again now. */
 		if (ctx->portal_detect == 5 && fork() == 0) {
-			char *ifup[] = { "ifup", "vtunlan", NULL };
-			int dn = open("/dev/null", O_RDWR);
-			if (dn >= 0) {
-				dup2(dn, 0); dup2(dn, 1); dup2(dn, 2);
-				if (dn > 2) close(dn);
-			}
-			execvp(ifup[0], ifup);
-			_exit(127);
+			/* Not `ifup vtunlan`: that script first runs `ubus call
+			 * network reload`, which reconfigures the wifi and left
+			 * a 2.4g AP vif dark on mt7996e. Down and up the one
+			 * interface instead. */
+			char *down[] = { "ubus", "call", "network.interface", "down",
+					 "{\"interface\":\"vtunlan\"}", NULL };
+			char *up[] = { "ubus", "call", "network.interface", "up",
+				       "{\"interface\":\"vtunlan\"}", NULL };
+
+			mesh_run_capture(down, NULL, 0);
+			mesh_run_capture(up, NULL, 0);
+			_exit(0);
 		}
 	}
 	mesh_log_info(ctx, "vxlan_if created");
@@ -1022,6 +1026,8 @@ int mesh_create_vxlan_if(struct mesh_ctx *ctx)
 			_exit(127);
 		}
 	}
+	/* netifd reacts to the new bridge port a moment later */
+	mesh_wifi_check_after(ctx, "vxlan attach");
 	return 0;
 }
 
