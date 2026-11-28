@@ -305,13 +305,12 @@ int mesh_maybe_silent_commit_all(struct mesh_ctx *ctx)
  * then keep a copy of each file as /etc/config/<pkg>_mesh11sd_portal.
  * Unlike commit_all this does not set commit_all=1, and the mesh11sd
  * config itself is not committed (it stays the user's own); its copy is
- * kept so a later change to it can be noticed. Without new_base only
- * that mesh11sd copy is written: the other copies stay as the role's
- * first built baseline (managed.c).
+ * kept so a later change to it can be noticed. The copies are
+ * the baseline LuCI compares flash with, and a rebuilt configuration
+ * (also after a change in the mesh11sd config) is the new baseline.
  */
-int mesh_commit_portal_config(struct mesh_ctx *ctx, int new_base)
+int mesh_commit_portal_config(struct mesh_ctx *ctx)
 {
-	static const char *const own_only[] = { "mesh11sd", NULL };
 	static struct mesh_own_mac wmac[MESH_OWN_MACS_MAX], nmac[MESH_OWN_MACS_MAX];
 	int i, nw, nn;
 
@@ -328,7 +327,7 @@ int mesh_commit_portal_config(struct mesh_ctx *ctx, int new_base)
 	}
 	mesh_own_macs_strip("wireless", wmac, nw);
 	mesh_own_macs_strip("network", nmac, nn);
-	mesh_write_portal_copies(ctx, new_base ? COMMIT_PKGS : own_only);
+	mesh_write_portal_copies(ctx, COMMIT_PKGS);
 	mesh_own_macs_set("wireless", wmac, nw);
 	mesh_own_macs_set("network", nmac, nn);
 	mesh_log_notice(ctx, "Portal configuration committed, LuCI stays enabled");
