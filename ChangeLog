@@ -44,6 +44,7 @@ mesh11sd (8.0.0~beta1)
   * Fix - an AP vif that stays ENABLED in hostapd but dark in the kernel is recovered once with a full wifi down and up of its radio (at most every 5 minutes), logged as a notice; if it is still dark a warning says a power cycle may be needed [bluewavenet]
   * Fix - check the AP vifs again after mesh11sd reloads network or wifi and after the vxlan is attached [bluewavenet]
   * Fix - on a trunk peer (portal_detect 5) bring vtunlan down and up with ubus instead of ifup, which also ran a network reload that reconfigured the wifi and could leave a 2.4g AP vif dark [bluewavenet]
+  * Fix - on a trunk peer (portal_detect 5), after the vxlan is attached, renew the vtunlan DHCP lease instead of bringing the interface down and up, so the 2.4g AP vif is not removed and re-added [bluewavenet]
 
  -- Rob White <rob@blue-wave.net>  Tue, 10 Nov 2026 19:30:00 +0000
 
