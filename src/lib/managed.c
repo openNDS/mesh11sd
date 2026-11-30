@@ -630,10 +630,12 @@ static void reload_package(struct mesh_ctx *ctx, const char *pkg)
 	if (!strcmp(pkg, "wireless")) {
 		char *argv[] = { "/sbin/wifi", "reload", NULL };
 		run_quiet(argv);
+		mesh_wifi_check_after(ctx, "managed wireless restore");
 	} else if (!strcmp(pkg, "network")) {
 		char *argv[] = { "/sbin/service", "network", "reload", NULL };
 		run_quiet(argv);
 		mesh_network_mark_applied();
+		mesh_wifi_check_after(ctx, "managed network restore");
 	} else if (!strcmp(pkg, "dhcp")) {
 		char *dns[] = { "/sbin/service", "dnsmasq", "reload", NULL };
 		char *odhcpd[] = { "/sbin/service", "odhcpd", "reload", NULL };

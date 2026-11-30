@@ -996,16 +996,15 @@ int mesh_create_vxlan_if(struct mesh_ctx *ctx)
 		mesh_uci_batch_line("del_list dhcp.vtunlan.ra_flags='none'");
 		mesh_uci_batch_line("add_list dhcp.vtunlan.ra_flags='none'");
 		/* Trunk peer: DHCP on vtunlan started before the vxlan joined
-		 * the bridge and udhcpc may have given up, so ask again now. */
-		if (ctx->portal_detect == 5 && fork() == 0) {
-			char *ifup[] = { "ifup", "vtunlan", NULL };
-			int dn = open("/dev/null", O_RDWR);
-			if (dn >= 0) {
-				dup2(dn, 0); dup2(dn, 1); dup2(dn, 2);
-				if (dn > 2) close(dn);
-			}
-			execvp(ifup[0], ifup);
-			_exit(127);
+		 * the bridge and udhcpc may have given up, so ask again now.
+		 * A down/up of vtunlan (or ifup, which also reloads network)
+		 * made netifd remove and re-add the 2.4g AP vif and left it
+		 * dark on mt7996e. Renew the lease only. */
+		if (ctx->portal_detect == 5) {
+			char *renew[] = { "ubus", "call", "network.interface.vtunlan",
+					  "renew", NULL };
+
+			mesh_run_capture(renew, NULL, 0);
 		}
 	}
 	mesh_log_info(ctx, "vxlan_if created");
@@ -1022,6 +1021,8 @@ int mesh_create_vxlan_if(struct mesh_ctx *ctx)
 			_exit(127);
 		}
 	}
+	/* netifd reacts to the new bridge port a moment later */
+	mesh_wifi_check_after(ctx, "vxlan attach");
 	return 0;
 }
 

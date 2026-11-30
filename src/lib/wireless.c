@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 int mesh_get_mesh_iflist(struct mesh_ctx *ctx)
@@ -241,6 +242,10 @@ int mesh_wait_for_interface(struct mesh_ctx *ctx, const char *ifname,
 #define WIFI_ENABLED_WAIT_TRIES	60	/* 30s at 500ms */
 #define WIFI_ENABLED_POLL_US	500000
 #define WIFI_ENABLED_SETTLE_S	2
+#define WIFI_DARK_POLLS		6	/* 3s of hostapd ENABLED but vif dark */
+#define WIFI_DARK_COOLDOWN_S	300	/* one radio recovery per 5 minutes */
+#define WIFI_DARK_MAX		8
+#define WIFI_AFTER_RELOAD_S	3	/* let netifd start its own reload */
 
 static int wifi_section_from_mode_line(const char *line, char *sect, size_t sectlen)
 {
@@ -542,76 +547,218 @@ static int hostapd_object_enabled(const char *obj)
 	return 0;
 }
 
-static int count_hostapd_enabled(void)
+/* What the kernel says about an AP vif, not what hostapd says: on
+ * mt7996e a BSS that hostapd reports ENABLED can be left with no SSID,
+ * no channel and operstate down. */
+static int ap_vif_is_live(const char *ifname)
+{
+	char path[96], state[16] = "", info[2048];
+	char *argv[] = { "iw", "dev", (char *)ifname, "info", NULL };
+	FILE *f;
+
+	snprintf(path, sizeof(path), "/sys/class/net/%s/operstate", ifname);
+	f = fopen(path, "r");
+	if (!f)
+		return 0;
+	if (!fgets(state, sizeof(state), f))
+		state[0] = '\0';
+	fclose(f);
+	if (strncmp(state, "up", 2) != 0)
+		return 0;
+	if (mesh_run_capture(argv, info, sizeof(info)) != 0)
+		return 0;
+	return strstr(info, "\tssid ") && strstr(info, "channel ");
+}
+
+/* Count the hostapd BSSes that are ENABLED and live in the kernel. Those
+ * that are ENABLED but dark are listed in dark[], by ifname. */
+static int count_hostapd_live(char dark[][32], int *ndark)
 {
 	char raw[16384];
 	char *argv[] = { "ubus", "list", NULL };
 	char *p, *line;
 	int ready = 0;
 
+	*ndark = 0;
 	if (mesh_run_capture(argv, raw, sizeof(raw)) != 0)
 		return 0;
 	p = raw;
 	while ((line = strsep(&p, "\n")) != NULL) {
 		if (strncmp(line, "hostapd.", 8) != 0)
 			continue;
-		if (hostapd_object_enabled(line))
+		if (!hostapd_object_enabled(line))
+			continue;
+		if (ap_vif_is_live(line + 8))
 			ready++;
+		else if (*ndark < WIFI_DARK_MAX)
+			snprintf(dark[(*ndark)++], 32, "%s", line + 8);
 	}
 	return ready;
 }
 
-int mesh_wait_for_wifi_enabled(struct mesh_ctx *ctx)
+/* The wifi device (radio0, ...) that owns an ifname, from the top level
+ * keys and the "ifname" entries in `ubus call network.wireless status`. */
+static int radio_of_ifname(const char *ifname, char *radio, size_t len)
 {
-	int expected_ap = 0, expected_mesh = 0;
+	static char buf[65536];
+	char *argv[] = { "ubus", "call", "network.wireless", "status", NULL };
+	char want[80], cur[32] = "";
+	char *p, *line;
+
+	snprintf(want, sizeof(want), "\"ifname\": \"%s\"", ifname);
+	if (mesh_run_capture(argv, buf, sizeof(buf)) != 0)
+		return -1;
+	p = buf;
+	while ((line = strsep(&p, "\n")) != NULL) {
+		if (line[0] == '\t' && line[1] == '"') {
+			char *q = strchr(line + 2, '"');
+
+			if (q && !strncmp(q, "\": {", 3)) {
+				*q = '\0';
+				snprintf(cur, sizeof(cur), "%s", line + 2);
+			}
+		}
+		if (cur[0] && strstr(line, want)) {
+			snprintf(radio, len, "%s", cur);
+			return 0;
+		}
+	}
+	return -1;
+}
+
+/* Full down and up of the radio of each dark AP vif, once. A cooldown
+ * stops this looping when the vif stays dark. Returns 0 if it was done. */
+static int recover_dark_aps(struct mesh_ctx *ctx, char dark[][32], int ndark)
+{
+	static time_t last;
+	struct timespec ts;
+	char radios[WIFI_DARK_MAX][32];
+	int nrad = 0, i, j;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	if (last && ts.tv_sec - last < WIFI_DARK_COOLDOWN_S) {
+		mesh_log_warn(ctx, "wifi: AP vif [ %s ] is dark but a radio recovery was done %ld s ago - not repeating it",
+			      dark[0], (long)(ts.tv_sec - last));
+		return -1;
+	}
+	for (i = 0; i < ndark; i++) {
+		char radio[32];
+
+		if (radio_of_ifname(dark[i], radio, sizeof(radio)) != 0) {
+			mesh_log_warn(ctx, "wifi: AP vif [ %s ] is dark and its radio is unknown", dark[i]);
+			continue;
+		}
+		for (j = 0; j < nrad; j++)
+			if (!strcmp(radios[j], radio))
+				break;
+		if (j == nrad)
+			snprintf(radios[nrad++], 32, "%s", radio);
+		mesh_log_warn(ctx, "wifi: AP vif [ %s ] on [ %s ] is ENABLED in hostapd but dark in the kernel (no SSID or channel)",
+			      dark[i], radio);
+	}
+	if (!nrad)
+		return -1;
+	last = ts.tv_sec;
+	for (i = 0; i < nrad; i++) {
+		char *dn[] = { "wifi", "down", radios[i], NULL };
+		char *up[] = { "wifi", "up", radios[i], NULL };
+
+		mesh_log_notice(ctx, "wifi: recovering dark AP vif with a full down and up of [ %s ]", radios[i]);
+		mesh_run_capture(dn, NULL, 0);
+		mesh_run_capture(up, NULL, 0);
+	}
+	return 0;
+}
+
+struct wifi_wait {
+	int expected_ap, expected_mesh;
+	int ready_ap, ready_mesh;
+	int ndark;
+	char dark[WIFI_DARK_MAX][32];
+};
+
+/* One wait for every enabled AP and mesh vif to be live: 0 when they
+ * are, -1 on timeout, 1 when an AP stays ENABLED in hostapd but dark in
+ * the kernel (no point waiting out the 30 s for that). */
+static int wait_wifi_pass(struct mesh_ctx *ctx, struct wifi_wait *w)
+{
 	char mesh_ifs[MESH11SD_MAX_IFACES][32];
-	int tries;
-	int ready_ap = 0, ready_mesh = 0;
-	int ok = 0;
-	int i;
+	int tries, i, dark_polls = 0;
 
-	memset(mesh_ifs, 0, sizeof(mesh_ifs));
-
+	memset(w, 0, sizeof(*w));
 	for (tries = 0; tries < WIFI_ENABLED_WAIT_TRIES; tries++) {
 		if (tries > 0)
 			usleep(WIFI_ENABLED_POLL_US);
 		memset(mesh_ifs, 0, sizeof(mesh_ifs));
-		expected_ap = expected_mesh = 0;
-		count_enabled_ap_mesh_ifaces(&expected_ap, &expected_mesh,
+		w->expected_ap = w->expected_mesh = 0;
+		count_enabled_ap_mesh_ifaces(&w->expected_ap, &w->expected_mesh,
 					     mesh_ifs, MESH11SD_MAX_IFACES);
-		if (expected_ap + expected_mesh <= 0)
+		if (w->expected_ap + w->expected_mesh <= 0)
 			continue;
-		ready_ap = count_hostapd_enabled();
-		ready_mesh = 0;
+		w->ready_ap = count_hostapd_live(w->dark, &w->ndark);
+		w->ready_mesh = 0;
 		for (i = 0; i < MESH11SD_MAX_IFACES && mesh_ifs[i][0]; i++) {
 			if (mesh_iface_is_ready(mesh_ifs[i]))
-				ready_mesh++;
+				w->ready_mesh++;
 		}
 		/* If UCI has no ifname yet, fall back to the live mesh iflist */
-		if (expected_mesh > 0 && !mesh_ifs[0][0]) {
+		if (w->expected_mesh > 0 && !mesh_ifs[0][0]) {
 			mesh_get_mesh_iflist(ctx);
 			for (i = 0; i < ctx->iflist_count; i++) {
 				if (mesh_iface_is_ready(ctx->iflist[i]))
-					ready_mesh++;
+					w->ready_mesh++;
 			}
 		}
-		if (ready_ap >= expected_ap && ready_mesh >= expected_mesh) {
-			ok = 1;
-			break;
-		}
+		if (w->ready_ap >= w->expected_ap &&
+		    w->ready_mesh >= w->expected_mesh)
+			return 0;
+		dark_polls = w->ndark ? dark_polls + 1 : 0;
+		if (dark_polls >= WIFI_DARK_POLLS)
+			return 1;
 	}
+	return -1;
+}
 
-	if (expected_ap + expected_mesh <= 0)
+int mesh_wait_for_wifi_enabled(struct mesh_ctx *ctx)
+{
+	struct wifi_wait w;
+	int rc = wait_wifi_pass(ctx, &w);
+
+	/* A dark AP vif is recovered once. If it is still dark after that,
+	 * say so and leave it: a power cycle may be needed. */
+	if (rc > 0 && recover_dark_aps(ctx, w.dark, w.ndark) == 0) {
+		rc = wait_wifi_pass(ctx, &w);
+		if (rc > 0)
+			mesh_log_warn(ctx, "wifi: AP vif [ %s ] is still dark after the radio down and up - the radio firmware may be stuck and a power cycle may be needed",
+				      w.dark[0]);
+	}
+	if (w.expected_ap + w.expected_mesh <= 0)
 		mesh_log_info(ctx, "wifi: no enabled AP/mesh interfaces to wait for");
-	else if (ok)
+	else if (rc == 0)
 		mesh_log_info(ctx, "wifi: all %d AP/mesh interfaces ENABLED",
-			      expected_ap + expected_mesh);
+			      w.expected_ap + w.expected_mesh);
 	else
 		mesh_log_info(ctx,
 			      "wifi: timed out waiting for AP/mesh ENABLED (%d/%d AP, %d/%d mesh ready)",
-			      ready_ap, expected_ap, ready_mesh, expected_mesh);
+			      w.ready_ap, w.expected_ap, w.ready_mesh, w.expected_mesh);
 	sleep(WIFI_ENABLED_SETTLE_S);
-	return ok ? 0 : -1;
+	return rc == 0 ? 0 : -1;
+}
+
+/* After mesh11sd itself reloaded network or wifi, or attached the vxlan:
+ * netifd may reconfigure the wifi a moment later, so give it that moment
+ * and then check every AP vif is live (recovering a dark one once). */
+void mesh_wifi_check_after(struct mesh_ctx *ctx, const char *why)
+{
+	char mesh_ifs[MESH11SD_MAX_IFACES][32];
+	int nap = 0, nmesh = 0;
+
+	count_enabled_ap_mesh_ifaces(&nap, &nmesh, mesh_ifs, MESH11SD_MAX_IFACES);
+	if (nap + nmesh <= 0)
+		return;		/* no wifi on this node */
+	mesh_log_debug(ctx, "%s: checking the wifi vifs", why);
+	sleep(WIFI_AFTER_RELOAD_S);
+	mesh_wait_for_wifi_enabled(ctx);
 }
 
 int mesh_radiophy(const char *radio_or_section, char *phy_out, size_t phy_len)
