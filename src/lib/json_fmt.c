@@ -52,3 +52,12 @@ void mesh_json_field_int(const char *indent, const char *key, long value, int la
 	else
 		printf("%s\"%s\": \"%ld\",\n", indent, key, value);
 }
+
+void mesh_json_field_uint(const char *indent, const char *key,
+			  unsigned long long value, int last)
+{
+	if (last)
+		printf("%s\"%s\": \"%llu\"\n", indent, key, value);
+	else
+		printf("%s\"%s\": \"%llu\",\n", indent, key, value);
+}

@@ -408,6 +408,8 @@ void mesh_clear_own_macaddrs(struct mesh_ctx *ctx);
 void mesh_json_str(const char *in, char *out, size_t outlen);
 void mesh_json_field(const char *indent, const char *key, const char *value, int last);
 void mesh_json_field_int(const char *indent, const char *key, long value, int last);
+void mesh_json_field_uint(const char *indent, const char *key,
+			  unsigned long long value, int last);
 
 int mesh_cli_status(struct mesh_ctx *ctx);
 int mesh_set_led(struct mesh_ctx *ctx, const char *action);

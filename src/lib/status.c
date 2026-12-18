@@ -3,6 +3,7 @@
  */
 #include "mesh11sd.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -138,9 +139,16 @@ static int read_devstatus_field(const char *iface, const char *field, char *out,
 		return 1;
 	sscanf(p + 1, " \"%127[^\"]\"", out);
 	if (!out[0]) {
-		long v = 0;
-		if (sscanf(p + 1, " %ld", &v) == 1)
-			snprintf(out, outlen, "%ld", v);
+		/* Counters are unsigned 64-bit. A signed long is 32-bit on
+		 * 32-bit targets, and musl's %ld keeps only the low 32 bits,
+		 * so a byte count past 2 GB came out negative. */
+		char *num = p + 1;
+		while (*num == ' ' || *num == '\t')
+			num++;
+		if (isdigit((unsigned char)*num)) {
+			unsigned long long v = strtoull(num, NULL, 10);
+			snprintf(out, outlen, "%llu", v);
+		}
 	}
 	return out[0] ? 0 : 1;
 }
@@ -176,7 +184,7 @@ static void emit_peers(struct mesh_ctx *ctx, const char *iface)
 		int nt = 0;
 		char tmp[512], *bp, *t;
 		char peermac[32], next_hop[32];
-		int metric = 0, hops = 0, pchg = 0, seq = 0;
+		unsigned int metric = 0, hops = 0, pchg = 0, seq = 0;
 		char flags[16] = "";
 		int air = 0;
 
@@ -189,23 +197,25 @@ static void emit_peers(struct mesh_ctx *ctx, const char *iface)
 			continue;
 		snprintf(peermac, sizeof(peermac), "%s", toks[0]);
 		snprintf(next_hop, sizeof(next_hop), "%s", toks[1]);
-		metric = atoi(toks[4]);
+		/* Unsigned: the HWMP sequence number is a u32 and passes
+		 * 2^31 on a long-running mesh. */
+		metric = (unsigned int)strtoul(toks[4], NULL, 10);
 		if (nt > 10)
-			hops = atoi(toks[10]);
+			hops = (unsigned int)strtoul(toks[10], NULL, 10);
 		if (nt > 11)
-			pchg = atoi(toks[11]);
+			pchg = (unsigned int)strtoul(toks[11], NULL, 10);
 		if (nt > 3)
-			seq = atoi(toks[3]);
+			seq = (unsigned int)strtoul(toks[3], NULL, 10);
 		if (nt > 9)
 			snprintf(flags, sizeof(flags), "%s", toks[9]);
 		mesh_calc_airtime_metric(ctx, peermac, &air, &hops);
 		printf("        \"%s\": {\n", peermac);
 		mesh_json_field("          ", "next_hop", next_hop, 0);
-		mesh_json_field_int("          ", "hop_count", hops, 0);
-		mesh_json_field_int("          ", "path_change_count", pchg, 0);
+		mesh_json_field_uint("          ", "hop_count", hops, 0);
+		mesh_json_field_uint("          ", "path_change_count", pchg, 0);
 		mesh_json_field_int("          ", "airtime_metric", air, 0);
-		mesh_json_field_int("          ", "mpath_metric", metric, 0);
-		mesh_json_field_int("          ", "sequence_number", seq, 0);
+		mesh_json_field_uint("          ", "mpath_metric", metric, 0);
+		mesh_json_field_uint("          ", "sequence_number", seq, 0);
 		{
 			long lifetime = 0;
 			int k;
