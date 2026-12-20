@@ -235,7 +235,8 @@ static void print_help(void)
 "####\n"
 "  Option: active_nodecount\n"
 "  Usage: mesh11sd active_nodecount\n"
-"    Returns the number of mesh paths currently known to this node\n"
+"    Counts direct and multi-hop paths with a nonzero next hop,\n"
+"    regardless of the ACTIVE flag\n"
 "\n"
 "####\n"
 "  Option: get_node_type_code\n"
@@ -627,7 +628,6 @@ int mesh_cli_dispatch(struct mesh_ctx *ctx, int argc, char **argv)
 
 	if (!strcmp(cmd, "active_nodecount")) {
 		char ifname[64] = "";
-		static char dump[65536];
 		int lines = 0;
 		FILE *f = fopen(MESH11SD_TMPDIR "/active_mesh_ifname", "r");
 		char line[128];
@@ -639,20 +639,9 @@ int mesh_cli_dispatch(struct mesh_ctx *ctx, int argc, char **argv)
 		}
 		if (f)
 			fclose(f);
-		if (ifname[0]) {
-			char *iw_argv[] = { "iw", "dev", ifname, "mpath", "dump", NULL };
-
-			mesh_run_capture(iw_argv, dump, sizeof(dump));
-			/* First line is the column header, as in v7 */
-			for (char *c = dump; *c; c++)
-				if (*c == '\n')
-					lines++;
-			if (dump[0] && dump[strlen(dump) - 1] != '\n')
-				lines++;
-			if (lines > 0)
-				lines--;
-		}
-		printf("%d", lines);
+		if (ifname[0])
+			lines = mesh_get_peer_paths(ifname, NULL, 0);
+		printf("%d", lines > 0 ? lines : 0);
 		return 0;
 	}
 

@@ -155,6 +155,8 @@ struct mesh_ctx {
 
 /* util */
 int mesh_run_capture(char *const argv[], char *out, size_t outlen);
+/* Count paths with a next hop, optionally copying complete rows without the header. */
+int mesh_get_peer_paths(const char *iface, char *out, size_t outlen);
 int mesh_sysfs_read_int(const char *path, int *out);
 int mesh_sysfs_write_int_if_changed(const char *path, int want); /* 0=same, 1=wrote, -1=err */
 int mesh_sha256_hex(const char *in, char *out, size_t outlen);
@@ -338,7 +340,6 @@ int mesh_network_preconfigure(struct mesh_ctx *ctx);
 int mesh_create_vxlan_if(struct mesh_ctx *ctx);
 int mesh_update_vxlan_for_active_portal(struct mesh_ctx *ctx);
 int mesh_block_bridge_loops(struct mesh_ctx *ctx);
-int mesh_check_mesh_phantom(struct mesh_ctx *ctx); /* v7 phantom mpath del */
 int mesh_pin_active_portal_arp(struct mesh_ctx *ctx); /* v7 ARP pin */
 int mesh_pin_active_portal_arp_clear(struct mesh_ctx *ctx);
 int mesh_move_ethernet_to_vxlan_bridge(struct mesh_ctx *ctx);

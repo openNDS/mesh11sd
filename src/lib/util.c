@@ -10,13 +10,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-int mesh_run_capture(char *const argv[], char *out, size_t outlen)
+static pid_t capture_open(char *const argv[], int pipefd[2])
 {
-	int pipefd[2];
 	pid_t pid;
-	ssize_t n;
-	size_t total = 0;
-	int status;
 
 	if (pipe(pipefd) < 0)
 		return -1;
@@ -40,6 +36,29 @@ int mesh_run_capture(char *const argv[], char *out, size_t outlen)
 		_exit(127);
 	}
 	close(pipefd[1]);
+	return pid;
+}
+
+static int capture_wait(pid_t pid)
+{
+	int status;
+
+	if (waitpid(pid, &status, 0) < 0)
+		return -1;
+	if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+		return -1;
+	return 0;
+}
+
+int mesh_run_capture(char *const argv[], char *out, size_t outlen)
+{
+	int pipefd[2];
+	pid_t pid = capture_open(argv, pipefd);
+	ssize_t n;
+	size_t total = 0;
+
+	if (pid < 0)
+		return -1;
 	if (out && outlen) {
 		out[0] = '\0';
 		while (total + 1 < outlen &&
@@ -60,11 +79,54 @@ int mesh_run_capture(char *const argv[], char *out, size_t outlen)
 			;
 	}
 	close(pipefd[0]);
-	if (waitpid(pid, &status, 0) < 0)
+	return capture_wait(pid);
+}
+
+/* A zero next hop is normal during HWMP discovery. Leave the kernel path
+ * alone and filter it before it can crowd peers out of a bounded dump. */
+int mesh_get_peer_paths(const char *iface, char *out, size_t outlen)
+{
+	char *argv[] = { "iw", "dev", (char *)iface, "mpath", "dump", NULL };
+	int pipefd[2], count = 0;
+	pid_t pid = capture_open(argv, pipefd);
+	FILE *fp;
+	char *line = NULL;
+	size_t size = 0;
+	ssize_t len;
+
+	if (pid < 0)
 		return -1;
-	if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+	fp = fdopen(pipefd[0], "r");
+	if (!fp) {
+		close(pipefd[0]);
+		capture_wait(pid);
 		return -1;
-	return 0;
+	}
+	if (out && outlen)
+		*out = '\0';
+	while ((len = getline(&line, &size, fp)) > 0) {
+		char dest[32], nh[32], metric[2];
+
+		/* Skip the header and incomplete rows. Status needs column 5. */
+		if (line[len - 1] != '\n' ||
+		    sscanf(line, "%31s %31s %*s %*s %1s", dest, nh, metric) != 3 ||
+		    strlen(dest) != 17 || strlen(nh) != 17 ||
+		    !strcmp(nh, "00:00:00:00:00:00"))
+			continue;
+		count++;
+		if (out && (size_t)len < outlen) {
+			memcpy(out, line, len);
+			out += len;
+			outlen -= len;
+			*out = '\0';
+		} else
+			outlen = 0;
+	}
+	if (!feof(fp))
+		count = -1;
+	free(line);
+	fclose(fp);
+	return capture_wait(pid) == 0 ? count : -1;
 }
 
 static int mesh_sha256_hex_internal(const char *in, char *out, size_t outlen, int add_nl)

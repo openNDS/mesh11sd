@@ -112,11 +112,6 @@ int mesh_set_led(struct mesh_ctx *ctx, const char *action)
 
 int mesh_check_mesh_active_led(struct mesh_ctx *ctx)
 {
-	char out[4096];
-	char *argv[] = { "iw", "dev", ctx->active_mesh_ifname, "mpath", "dump", NULL };
-	int peers = 0;
-	char *p, *line;
-
 	if (!ctx->active_mesh_ifname[0]) {
 		if (access(MESH11SD_TMPDIR "/active_mesh_ifname", R_OK) == 0) {
 			FILE *f = fopen(MESH11SD_TMPDIR "/active_mesh_ifname", "r");
@@ -132,17 +127,7 @@ int mesh_check_mesh_active_led(struct mesh_ctx *ctx)
 	}
 	if (!ctx->active_mesh_ifname[0])
 		return 0;
-	if (mesh_run_capture(argv, out, sizeof(out)) != 0) {
-		mesh_set_led(ctx, "on");
-		return 0;
-	}
-	p = out;
-	while ((line = strsep(&p, "\n")) != NULL) {
-		if (!line[0] || strstr(line, "DEST") || strstr(line, "dest"))
-			continue;
-		peers++;
-	}
-	if (peers > 0)
+	if (mesh_get_peer_paths(ctx->active_mesh_ifname, NULL, 0) > 0)
 		mesh_set_led(ctx, "heartbeat");
 	else
 		mesh_set_led(ctx, "on");

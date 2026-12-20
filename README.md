@@ -410,7 +410,7 @@ The daemon runs as a service. CLI is for status, logs, and a few runtime knobs. 
 | `mesh11sd get_portal_type` | MBP, MRP, MPE, CPE, TPE |
 | `mesh11sd get_portal_ula [get\|discover]` | Current or best portal ULA |
 | `mesh11sd get_node_type_code` | Same codes as get_portal_type |
-| `mesh11sd active_nodecount` | Peers in mpath |
+| `mesh11sd active_nodecount` | Direct and multi-hop paths with a nonzero next hop, regardless of the `ACTIVE` flag |
 
 **Runtime radio / mesh**
 
@@ -472,6 +472,8 @@ Example: `ubus call mesh11sd status`. Nothing is committed, reverted or restored
 ## 10. HWMP peer status and MP_FLAGS
 
 Hybrid Wireless Mesh Protocol (HWMP) is the mac-routing protocol of the backhaul. `mesh11sd status` shows **airtime metric**, **mpath metric**, and **MP_FLAGS** for each path.
+
+A next hop of `00:00:00:00:00:00` can appear while HWMP discovers a path. mesh11sd excludes such paths from peer counts and metrics. It leaves them to the kernel because deleting one can discard queued frames and remove proxy entries for clients behind the destination.
 
 Portals force `mesh_hwmp_rootmode` to **4** (proactive root). Peers typically use 2.
 
