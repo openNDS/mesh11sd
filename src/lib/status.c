@@ -3,6 +3,7 @@
  */
 #include "mesh11sd.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -138,9 +139,16 @@ static int read_devstatus_field(const char *iface, const char *field, char *out,
 		return 1;
 	sscanf(p + 1, " \"%127[^\"]\"", out);
 	if (!out[0]) {
-		long v = 0;
-		if (sscanf(p + 1, " %ld", &v) == 1)
-			snprintf(out, outlen, "%ld", v);
+		/* Counters are unsigned 64-bit. A signed long is 32-bit on
+		 * 32-bit targets, and musl's %ld keeps only the low 32 bits,
+		 * so a byte count past 2 GB came out negative. */
+		char *num = p + 1;
+		while (*num == ' ' || *num == '\t')
+			num++;
+		if (isdigit((unsigned char)*num)) {
+			unsigned long long v = strtoull(num, NULL, 10);
+			snprintf(out, outlen, "%llu", v);
+		}
 	}
 	return out[0] ? 0 : 1;
 }
@@ -148,27 +156,25 @@ static int read_devstatus_field(const char *iface, const char *field, char *out,
 static void emit_peers(struct mesh_ctx *ctx, const char *iface)
 {
 	char out[8192];
-	char *argv[] = { "iw", "dev", (char *)iface, "mpath", "dump", NULL };
 	char *lines[128];
-	int n = 0, i;
-	char buf[8192];
+	int n = 0, i, peers;
 	char *p, *line;
 	struct mesh_path_ula nodes[MESH11SD_MAX_PATH_ULAS];
 	int nn;
 
 	nn = mesh_lookup_path_ulas(ctx, iface, nodes, MESH11SD_MAX_PATH_ULAS);
 
+	/* One mpath dump gives both active_peers and the peers object. */
+	peers = mesh_get_peer_paths(iface, out, sizeof(out));
+	mesh_json_field_int("      ", "active_peers", peers > 0 ? peers : 0, 0);
 	fputs("      \"peers\": {\n", stdout);
-	if (mesh_run_capture(argv, out, sizeof(out)) != 0) {
+	if (peers <= 0) {
 		fputs("      }", stdout);
 		return;
 	}
-	snprintf(buf, sizeof(buf), "%s", out);
-	p = buf;
+	p = out;
 	while ((line = strsep(&p, "\n")) != NULL) {
-		if (!line[0] || strstr(line, "DEST") || strstr(line, "dest"))
-			continue;
-		if (n < 128)
+		if (line[0] && n < 128)
 			lines[n++] = line;
 	}
 	for (i = 0; i < n; i++) {
@@ -176,7 +182,7 @@ static void emit_peers(struct mesh_ctx *ctx, const char *iface)
 		int nt = 0;
 		char tmp[512], *bp, *t;
 		char peermac[32], next_hop[32];
-		int metric = 0, hops = 0, pchg = 0, seq = 0;
+		unsigned int metric = 0, hops = 0, pchg = 0, seq = 0;
 		char flags[16] = "";
 		int air = 0;
 
@@ -189,23 +195,25 @@ static void emit_peers(struct mesh_ctx *ctx, const char *iface)
 			continue;
 		snprintf(peermac, sizeof(peermac), "%s", toks[0]);
 		snprintf(next_hop, sizeof(next_hop), "%s", toks[1]);
-		metric = atoi(toks[4]);
+		/* Unsigned: the HWMP sequence number is a u32 and passes
+		 * 2^31 on a long-running mesh. */
+		metric = (unsigned int)strtoul(toks[4], NULL, 10);
 		if (nt > 10)
-			hops = atoi(toks[10]);
+			hops = (unsigned int)strtoul(toks[10], NULL, 10);
 		if (nt > 11)
-			pchg = atoi(toks[11]);
+			pchg = (unsigned int)strtoul(toks[11], NULL, 10);
 		if (nt > 3)
-			seq = atoi(toks[3]);
+			seq = (unsigned int)strtoul(toks[3], NULL, 10);
 		if (nt > 9)
 			snprintf(flags, sizeof(flags), "%s", toks[9]);
 		mesh_calc_airtime_metric(ctx, peermac, &air, &hops);
 		printf("        \"%s\": {\n", peermac);
 		mesh_json_field("          ", "next_hop", next_hop, 0);
-		mesh_json_field_int("          ", "hop_count", hops, 0);
-		mesh_json_field_int("          ", "path_change_count", pchg, 0);
+		mesh_json_field_uint("          ", "hop_count", hops, 0);
+		mesh_json_field_uint("          ", "path_change_count", pchg, 0);
 		mesh_json_field_int("          ", "airtime_metric", air, 0);
-		mesh_json_field_int("          ", "mpath_metric", metric, 0);
-		mesh_json_field_int("          ", "sequence_number", seq, 0);
+		mesh_json_field_uint("          ", "mpath_metric", metric, 0);
+		mesh_json_field_uint("          ", "sequence_number", seq, 0);
 		{
 			long lifetime = 0;
 			int k;
@@ -850,7 +858,6 @@ int mesh_cli_status(struct mesh_ctx *ctx)
 		char device[32] = "", channel[16] = "", meshid[64] = "";
 		char tx_packets[32] = "", tx_bytes[32] = "";
 		char rx_packets[32] = "", rx_bytes[32] = "";
-		int peers = 0;
 		int emitted = 0;
 		char *p, *line;
 
@@ -937,20 +944,6 @@ int mesh_cli_status(struct mesh_ctx *ctx)
 			snprintf(mg, sizeof(mg), "ff02::%s",
 				 ctx->ula_subnet[0] ? ctx->ula_subnet : "0");
 			mesh_json_field("      ", "multicast_group", mg, 0);
-		}
-		{
-			char mout[4096];
-			char *ma[] = { "iw", "dev", ctx->iflist[i], "mpath", "dump", NULL };
-			if (mesh_run_capture(ma, mout, sizeof(mout)) == 0) {
-				char *mp = mout, *ml;
-				int hdr = 1;
-				while ((ml = strsep(&mp, "\n")) != NULL) {
-					if (hdr) { hdr = 0; continue; }
-					if (ml[0])
-						peers++;
-				}
-			}
-			mesh_json_field_int("      ", "active_peers", peers, 0);
 		}
 		emit_peers(ctx, ctx->iflist[i]);
 		fputs(",\n", stdout);

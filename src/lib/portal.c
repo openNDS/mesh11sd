@@ -1269,13 +1269,12 @@ int mesh_get_peers(struct mesh_ctx *ctx)
 	mesh_get_mesh_iflist(ctx);
 	for (i = 0; i < ctx->iflist_count; i++) {
 		char status[16];
-		char *argv[] = { "iw", "dev", ctx->iflist[i], "mpath", "dump", NULL };
 		char *p, *line;
 
 		mesh_wait_for_interface(ctx, ctx->iflist[i], status, sizeof(status));
 		if (!strcmp(status, "down"))
 			continue;
-		if (mesh_run_capture(argv, out, sizeof(out)) != 0)
+		if (mesh_get_peer_paths(ctx->iflist[i], out, sizeof(out)) < 0)
 			continue;
 		/* v7: awk NR>1, first column, plus convert_from_la form */
 		p = out;

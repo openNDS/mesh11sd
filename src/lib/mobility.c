@@ -840,16 +840,15 @@ int mesh_check_path_changes(struct mesh_ctx *ctx)
 	for (i = 0; i < ctx->iflist_count; i++) {
 		char status[16];
 		char sta_dump[8192];
-		char *argv[] = { "iw", "dev", ctx->iflist[i], "mpath", "dump", NULL };
 		char *sta_argv[] = { "iw", "dev", ctx->iflist[i], "station", "dump", NULL };
 		char *p, *line;
-		int hdr = 1;
 		int have_sta = 0;
 
 		mesh_wait_for_interface(ctx, ctx->iflist[i], status, sizeof(status));
 		if (!strcmp(status, "down"))
 			continue;
-		if (mesh_run_capture(argv, out, sizeof(out)) != 0)
+		/* Header, incomplete rows and phantoms are already left out. */
+		if (mesh_get_peer_paths(ctx->iflist[i], out, sizeof(out)) < 0)
 			continue;
 		sta_dump[0] = '\0';
 		p = out;
@@ -868,10 +867,6 @@ int mesh_check_path_changes(struct mesh_ctx *ctx)
 			unsigned long elapsed_ms;
 			struct mesh_path_node *n;
 
-			if (hdr) {
-				hdr = 0;
-				continue;
-			}
 			snprintf(buf, sizeof(buf), "%s", line);
 			bp = buf;
 			while (nt < 16 && (tok = strsep(&bp, " \t")) != NULL)

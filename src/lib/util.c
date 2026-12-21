@@ -10,13 +10,12 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-int mesh_run_capture(char *const argv[], char *out, size_t outlen)
+/* Start argv with stdout on a pipe and stderr discarded. Returns the
+ * child pid and the read end of the pipe in *fd, or -1. */
+static pid_t capture_open(char *const argv[], int *fd)
 {
 	int pipefd[2];
 	pid_t pid;
-	ssize_t n;
-	size_t total = 0;
-	int status;
 
 	if (pipe(pipefd) < 0)
 		return -1;
@@ -40,31 +39,129 @@ int mesh_run_capture(char *const argv[], char *out, size_t outlen)
 		_exit(127);
 	}
 	close(pipefd[1]);
+	*fd = pipefd[0];
+	return pid;
+}
+
+/* Wait for a capture_open() child. 0 if it exited with status 0, else -1. */
+static int capture_wait(pid_t pid)
+{
+	int status;
+
+	if (waitpid(pid, &status, 0) < 0)
+		return -1;
+	if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+		return -1;
+	return 0;
+}
+
+int mesh_run_capture(char *const argv[], char *out, size_t outlen)
+{
+	int fd;
+	pid_t pid;
+	ssize_t n;
+	size_t total = 0;
+
+	pid = capture_open(argv, &fd);
+	if (pid < 0)
+		return -1;
 	if (out && outlen) {
 		out[0] = '\0';
 		while (total + 1 < outlen &&
-		       (n = read(pipefd[0], out + total, outlen - 1 - total)) > 0)
+		       (n = read(fd, out + total, outlen - 1 - total)) > 0)
 			total += (size_t)n;
 		out[total] = '\0';
 		/* drain anything left so the child can exit */
 		{
 			char sink[256];
-			while (read(pipefd[0], sink, sizeof(sink)) > 0)
+			while (read(fd, sink, sizeof(sink)) > 0)
 				;
 		}
 		while (total > 0 && (out[total - 1] == '\n' || out[total - 1] == '\r'))
 			out[--total] = '\0';
 	} else {
 		char sink[256];
-		while (read(pipefd[0], sink, sizeof(sink)) > 0)
+		while (read(fd, sink, sizeof(sink)) > 0)
 			;
 	}
-	close(pipefd[0]);
-	if (waitpid(pid, &status, 0) < 0)
+	close(fd);
+	return capture_wait(pid);
+}
+
+/*
+ * Valid peer paths of a mesh interface, from "iw dev <iface> mpath dump".
+ * The header, incomplete rows and phantom rows (next hop
+ * 00:00:00:00:00:00) are left out. When out and outlen are given, the
+ * complete valid lines are copied into out, one per line. Copying stops
+ * at the first line that does not fit, so a shorter later line is never
+ * added out of order, but every valid path is still counted.
+ * Returns the number of valid peer paths, or -1 on failure.
+ */
+int mesh_get_peer_paths(const char *iface, char *out, size_t outlen)
+{
+	char *argv[] = { "iw", "dev", (char *)iface, "mpath", "dump", NULL };
+	int fd, count = 0, header = 1, full = 0, failed = 0;
+	pid_t pid;
+	FILE *f;
+	char *line = NULL;
+	size_t cap = 0, used = 0;
+	ssize_t len;
+
+	if (out && outlen)
+		out[0] = '\0';
+	if (!iface || !iface[0])
 		return -1;
-	if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+	pid = capture_open(argv, &fd);
+	if (pid < 0)
 		return -1;
-	return 0;
+	f = fdopen(fd, "r");
+	if (!f) {
+		close(fd);
+		capture_wait(pid);
+		return -1;
+	}
+
+	while ((len = getline(&line, &cap, f)) >= 0) {
+		char buf[512], *bp, *tok;
+		char *toks[16];
+		int nt = 0;
+		size_t l = (size_t)len;
+
+		if (header) {
+			header = 0;
+			continue;
+		}
+		while (l && (line[l - 1] == '\n' || line[l - 1] == '\r'))
+			line[--l] = '\0';
+		snprintf(buf, sizeof(buf), "%s", line);
+		bp = buf;
+		while (nt < 16 && (tok = strsep(&bp, " \t")) != NULL)
+			if (*tok)
+				toks[nt++] = tok;
+		if (nt < 5 || strlen(toks[0]) != 17 || strlen(toks[1]) != 17)
+			continue;
+		if (!strcmp(toks[1], "00:00:00:00:00:00"))
+			continue;
+		count++;
+
+		if (!out || !outlen || full)
+			continue;
+		if (used + l + 1 + 1 > outlen) {
+			full = 1;
+			continue;
+		}
+		memcpy(out + used, line, l);
+		used += l;
+		out[used++] = '\n';
+		out[used] = '\0';
+	}
+	if (ferror(f))
+		failed = 1;
+	free(line);
+	fclose(f);
+	if (capture_wait(pid) != 0)
+		failed = 1;
+	return failed ? -1 : count;
 }
 
 static int mesh_sha256_hex_internal(const char *in, char *out, size_t outlen, int add_nl)
