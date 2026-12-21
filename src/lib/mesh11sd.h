@@ -155,6 +155,7 @@ struct mesh_ctx {
 
 /* util */
 int mesh_run_capture(char *const argv[], char *out, size_t outlen);
+int mesh_get_peer_paths(const char *iface, char *out, size_t outlen);
 int mesh_sysfs_read_int(const char *path, int *out);
 int mesh_sysfs_write_int_if_changed(const char *path, int want); /* 0=same, 1=wrote, -1=err */
 int mesh_sha256_hex(const char *in, char *out, size_t outlen);

@@ -245,7 +245,6 @@ int mesh_calc_airtime_metric(struct mesh_ctx *ctx, const char *peer_mac,
 			     int *metric_out, int *hops_out)
 {
 	char out[8192];
-	char *mpath[] = { "iw", "dev", ctx->active_mesh_ifname, "mpath", "dump", NULL };
 	char nexthop[32] = "";
 	int metric = 0, hops = 1;
 	char *line, *save;
@@ -257,7 +256,7 @@ int mesh_calc_airtime_metric(struct mesh_ctx *ctx, const char *peer_mac,
 
 	if (!peer_mac || !peer_mac[0] || !ctx->active_mesh_ifname[0])
 		return 1;
-	if (mesh_run_capture(mpath, out, sizeof(out)) != 0)
+	if (mesh_get_peer_paths(ctx->active_mesh_ifname, out, sizeof(out)) < 0)
 		return 1;
 	save = out;
 	while ((line = strsep(&save, "\n")) != NULL) {
