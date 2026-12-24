@@ -183,9 +183,15 @@ int mesh_mkdir_p(const char *path);
 /* ignore_ip: current network.*.ipaddr (no CIDR) so re-entry is idempotent —
  * v7 only generates once at autostartup; the port calls apply from several
  * sites and must not treat the address we are replacing as "used elsewhere". */
+/* avoid_ip/avoid_mask: a subnet the result must not overlap (may be NULL).
+ * Candidates whose /24 overlaps a live upstream IPv4 route are skipped. */
 int mesh_generate_ipv4_base(struct mesh_ctx *ctx, const char *seed, char *out,
-			    size_t outlen, const char *ignore_ip);
+			    size_t outlen, const char *ignore_ip,
+			    const char *avoid_ip, const char *avoid_mask);
 int mesh_apply_portal_ipv4(struct mesh_ctx *ctx); /* v7 autostartup portal_use_default_ipv4=0 */
+void mesh_auto_ipv4_recheck(struct mesh_ctx *ctx); /* auto br-lan / vtun_ip vs upstream subnets */
+int mesh_vtun_ip_is_auto(struct mesh_ctx *ctx, const char *ip);
+int mesh_ipv4_upstream_clash(struct mesh_ctx *ctx, const char *ip);
 void mesh_reserve_bridge_macs(struct mesh_ctx *ctx);
 int mesh_fixup_wireless_macaddrs(struct mesh_ctx *ctx); /* v7 ~11225 macaddr UCI before wifi */
 
