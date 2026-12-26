@@ -739,6 +739,9 @@ int mesh_ctx_load_setup(struct mesh_ctx *ctx)
 	{
 		char vtun_net[64] = "";
 		char generated[32];
+		char lan_ip[64] = "", lan_mask[64] = "", lankey[64];
+		const char *lannet = ctx->portal_detect == 3 ? "lan" :
+			(ctx->auto_mesh_network[0] ? ctx->auto_mesh_network : "lan");
 		int have_setup = (mesh_uci_get("mesh11sd.setup.vtun_ip", buf, sizeof(buf)) == 0 &&
 				  buf[0]);
 		mesh_uci_get("network.vtunlan.ipaddr", vtun_net, sizeof(vtun_net));
@@ -746,10 +749,19 @@ int mesh_ctx_load_setup(struct mesh_ctx *ctx)
 			snprintf(ctx->vtun_ip, sizeof(ctx->vtun_ip), "%s", buf);
 		else if (vtun_net[0])
 			snprintf(ctx->vtun_ip, sizeof(ctx->vtun_ip), "%s", vtun_net);
-		else if (ctx->auto_mesh_key[0] &&
-			 mesh_generate_ipv4_base(ctx, ctx->auto_mesh_key, generated,
-						 sizeof(generated), NULL) == 0)
-			snprintf(ctx->vtun_ip, sizeof(ctx->vtun_ip), "%s", generated);
+		else if (ctx->auto_mesh_key[0]) {
+			/* auto vtun_ip: keep clear of the lan subnet too */
+			snprintf(lankey, sizeof(lankey), "network.%s.ipaddr", lannet);
+			mesh_uci_get(lankey, lan_ip, sizeof(lan_ip));
+			snprintf(lankey, sizeof(lankey), "network.%s.netmask", lannet);
+			mesh_uci_get(lankey, lan_mask, sizeof(lan_mask));
+			if (mesh_generate_ipv4_base(ctx, ctx->auto_mesh_key, generated,
+						    sizeof(generated), NULL, lan_ip,
+						    lan_mask) == 0)
+				snprintf(ctx->vtun_ip, sizeof(ctx->vtun_ip), "%s", generated);
+			else
+				snprintf(ctx->vtun_ip, sizeof(ctx->vtun_ip), "auto");
+		}
 		else
 			snprintf(ctx->vtun_ip, sizeof(ctx->vtun_ip), "auto");
 	}

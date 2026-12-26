@@ -2216,7 +2216,11 @@ int mesh_mbp_vtunlan(struct mesh_ctx *ctx, int do_reload)
 		const char *p = strstr(out, "inet ");
 		char ip[64];
 
-		if (p && sscanf(p + 5, "%63[^/ ]", ip) == 1 && strcmp(ip, want_ip) != 0)
+		/* Keep an IPv4 already on br-tun, unless it is an auto one
+		 * that overlaps an upstream subnet: then use the checked vtun_ip. */
+		if (p && sscanf(p + 5, "%63[^/ ]", ip) == 1 && strcmp(ip, want_ip) != 0 &&
+		    !(mesh_vtun_ip_is_auto(ctx, ip) &&
+		      mesh_ipv4_upstream_clash(ctx, ip)))
 			snprintf(want_ip, sizeof(want_ip), "%s", ip);
 	}
 
