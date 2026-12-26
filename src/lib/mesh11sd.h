@@ -297,6 +297,7 @@ int mesh_check_portal(struct mesh_ctx *ctx);
 int mesh_ensure_portal_dhcp_force(struct mesh_ctx *ctx);
 int mesh_ensure_portal_vtun_dnsmasq(struct mesh_ctx *ctx);
 int mesh_portal_watchdog(struct mesh_ctx *ctx);
+int mesh_check_wedged_radio(struct mesh_ctx *ctx); /* 1 = reboot requested */
 void mesh_peer_reapply(struct mesh_ctx *ctx);   /* peer overlay again */
 void mesh_peer_stage_uci(struct mesh_ctx *ctx);  /* peer network/dhcp values */
 int mesh_predicted_peer(struct mesh_ctx *ctx);   /* last_role peer, mode 1 */

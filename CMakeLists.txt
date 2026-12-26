@@ -45,6 +45,7 @@ set(MESH11SD_SOURCES
 	src/lib/portal_metrics.c
 	src/lib/cpe.c
 	src/lib/mobility.c
+	src/lib/wedged.c
 	src/lib/remote_ops.c
 	src/lib/json_fmt.c
 	src/lib/commit_ops.c
