@@ -125,6 +125,7 @@ struct mesh_ctx {
 	int macfixup;
 	int daemon_startup;
 	int reboot_on_error;
+	int reboot_on_wedge;
 	int stop_on_error;
 	int manage_opennds_startup;
 	int swconfig_mac_skip;

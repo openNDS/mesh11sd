@@ -9,7 +9,7 @@ config mesh11sd 'setup'
 	#	loop_interval_delta, channel_tracking_checkinterval, portal_detect_threshold,
 	#	interface_timeout, mesh_path_cost, mesh_metric_threshold, mesh_node_mobility_level,
 	#	disable_hwmp_forwarding, mesh_mac_forced_forwarding, gateway_proxy_arp,
-	#	reboot_on_error, stop_on_error, manage_opennds_startup and txpower.
+	#	reboot_on_error, reboot_on_wedge, stop_on_error, manage_opennds_startup and txpower.
 	#	Reverting a staged txpower and reloading keeps the current power;
 	#	set the old value explicitly to restore it.
 	# Options used to build the wireless and network configuration (country, ssids,
@@ -165,7 +165,7 @@ config mesh11sd 'setup'
 	#
 	# Each time the peer node fails to detect the portal, a counter is incremented.
 	# If the threshold is reached, the node will take various actions in an attempt to find the portal.
-	# If the portal is still not detected, the watchdog will reboot the peer node.
+	# If the portal is still not detected and reboot_on_error=1, the watchdog will reboot the peer node.
 	#
 	# Example - Set threshold to 10 chekintervals:
 	#option portal_detect_threshold '10'
@@ -629,10 +629,21 @@ config mesh11sd 'setup'
 	#
 	# If the watchdog detects a failure of ipv4 communication with a portal, the daemon will reboot the node
 	#
+	# Default: 0 (disabled)
+	#
+	# To enable, set to 1:
+	#option reboot_on_error '1'
+
+	###########################################################################################
+	# reboot_on_wedge (optional)
+	#
+	# Reboot if a radio is wedged, after three consecutive checks.
+	# Independent of reboot_on_error and stop_on_error.
+	#
 	# Default: 1 (enabled)
 	#
-	# To disable, set to zero:
-	#option reboot_on_error '0'
+	# To disable, set to zero (the wedge is still logged):
+	#option reboot_on_wedge '0'
 
 	###########################################################################################
 	# mesh_backhaul_led (optional)

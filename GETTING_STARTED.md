@@ -180,6 +180,6 @@ Once at least one mesh peer is up, the power or status LED on most hardware show
 - LuCI stays enabled. While auto-config runs a configuration that is not saved to flash, LuCI's own Network and Wireless pages show only the saved configuration. With `luci-app-mesh11sd` installed, a banner on every LuCI page says so, and Status > Overview has a Mesh11sd section with the live state (node type, portal, mesh interfaces and the access points that are really up). `mesh11sd status` shows the same; its `unsaved_config` lists the packages that are not saved.
 - After changing `portal_detect` (or another option read only at start, see Applying changes in [README.md](README.md)), commit it and reboot the node, then wait a few `checkinterval`s (default 10s).
 - Heavy packet loss on a 2.5G port linked at 1 Gbit/s may be a known OpenWrt PHY issue; see Known issues in [README.md](README.md).
-- Watchdog: if a peer cannot see a portal, it may DHCP-renew, restart the network, then reboot (`reboot_on_error=1`). Set `portal_detect_threshold=0` to disable the watchdog.
+- Watchdog: if a peer cannot see a portal, it may DHCP-renew, restart the network, then reboot (only if `reboot_on_error=1`; default 0). Set `portal_detect_threshold=0` to disable the watchdog.
 
 Next: [README.md](README.md) for the full option list, CLI, HWMP flags, and firmware-selector detail.

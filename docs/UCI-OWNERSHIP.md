@@ -47,7 +47,7 @@ VXLAN: `vtun_enable`, `tun_id`, `vtun_ip`, `vtun_mask`,
 
 Path, watchdog, CPE: `mesh_path_cost`,
 `mesh_mac_forced_forwarding`, `swconfig_mac_skip`, `gateway_proxy_arp`,
-`mesh_metric_threshold`, `reboot_on_error`, `stop_on_error`,
+`mesh_metric_threshold`, `reboot_on_error`, `reboot_on_wedge`, `stop_on_error`,
 `watchdog_nonvolatile_log`, `mesh_backhaul_led`, `log_mountpoint`,
 `max_log_entries`, `use_default_beacon_interval`, `mesh_dtim_period`,
 `mesh_node_mobility_level`, `cpe_mode` (parsed, **not yet applied** to

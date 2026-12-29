@@ -42,7 +42,7 @@ struct wedged_radio {
 	int count;		/* consecutive wedged samples */
 	int seen;		/* seen in this pass */
 	int deferred;		/* minimum uptime message already logged */
-	int skipped;		/* reboot_on_error=0 message already logged */
+	int skipped;		/* reboot_on_wedge=0 message already logged */
 };
 
 static struct wedged_radio wedged_radios[MESH11SD_MAX_IFACES];
@@ -308,12 +308,12 @@ int mesh_check_wedged_radio(struct mesh_ctx *ctx)
 			continue;
 		}
 
-		/* As in mesh_portal_watchdog(), reboot_on_error=0 prevents a
-		 * reboot. Log once per wedge episode and carry on with the loop. */
-		if (!ctx->reboot_on_error) {
+		/* reboot_on_wedge=0 prevents a reboot. stop_on_error does not apply.
+		 * Log once per wedge episode and carry on with the loop. */
+		if (!ctx->reboot_on_wedge) {
 			if (!r->skipped) {
 				mesh_log_err(ctx,
-					     "wedged radio on phy [ %s ] (%s): fq_backlog/fq_limit [ %u/%u ] aql_pending [ %s ] for %d consecutive samples; reboot skipped because reboot_on_error=0",
+					     "wedged radio on phy [ %s ] (%s): fq_backlog/fq_limit [ %u/%u ] aql_pending [ %s ] for %d consecutive samples; reboot skipped because reboot_on_wedge=0",
 					     r->phy, r->ifname, s.backlog, s.limit,
 					     stuck, r->count);
 				mesh_watchdog_log(ctx);
