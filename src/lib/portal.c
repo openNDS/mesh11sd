@@ -2106,10 +2106,19 @@ int mesh_manage_fallback_ula_route(struct mesh_ctx *ctx)
 			lan_sub = ctx->ula_subnet;
 
 		ensure_bridge_ulas(ctx, lan_dev, lan_gw, lan_sub, is_portal);
-		cleanup_stale_bridge_ulas(ctx, lan_dev, lan_sub, is_portal,
-					  own_sub, own_vxsub);
-		cleanup_stale_onlink_routes(ctx, lan_dev, lan_sub);
-		cleanup_stale_portal_neighs(ctx, lan_dev, lan_sub);
+		/* With no portal known, lan_sub is empty and the cleanup
+		 * would treat every mesh subnet as stale. On a peer that
+		 * includes the live portal subnet: its own address there,
+		 * the on-link route and the portal neighbour ::1 are
+		 * removed, so the next probe cannot reach the portal and
+		 * the failure keeps repeating after a network bounce.
+		 * Leave them until a portal is found again. */
+		if (is_portal || (got_portal && lan_sub[0])) {
+			cleanup_stale_bridge_ulas(ctx, lan_dev, lan_sub, is_portal,
+						  own_sub, own_vxsub);
+			cleanup_stale_onlink_routes(ctx, lan_dev, lan_sub);
+			cleanup_stale_portal_neighs(ctx, lan_dev, lan_sub);
+		}
 
 		if (ctx->portal_detect == 3)
 			rdev = "br-wan";

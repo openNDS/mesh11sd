@@ -250,7 +250,7 @@ Values in the tables below are script defaults when the option is unset. Set wit
 
 `service mesh11sd reload` (the same as `mesh11sd config_reload`) asks the running daemon to read the `setup` options again. It does so at the start of its next loop, without a restart, and staged changes are kept. The init script registers a reload trigger, so a change to the `mesh11sd` config applied through ubus (LuCI Save & Apply, `reload_config`) reloads too, rather than restarting.
 
-- **Live on reload:** `debuglevel`, `enabled`, `log_mountpoint`, `max_log_entries`, `checkinterval`, `loop_interval_delta`, `channel_tracking_checkinterval`, `portal_detect_threshold`, `interface_timeout`, `mesh_path_cost`, `mesh_metric_threshold`, `mesh_node_mobility_level` (run time settings), `disable_hwmp_forwarding`, `mesh_mac_forced_forwarding`, `gateway_proxy_arp`, `reboot_on_error`, `stop_on_error`, `manage_opennds_startup`, `txpower` (set with `iw` when the reload runs, as `mesh11sd txpower` does; reverting a staged `txpower` and reloading keeps the current power, so set the old value explicitly to restore it). `watchdog_nonvolatile_log` is re-read on its own every third loop.
+- **Live on reload:** `debuglevel`, `enabled`, `log_mountpoint`, `max_log_entries`, `checkinterval`, `loop_interval_delta`, `channel_tracking_checkinterval`, `portal_detect_threshold`, `interface_timeout`, `mesh_path_cost`, `mesh_metric_threshold`, `mesh_node_mobility_level` (run time settings), `disable_hwmp_forwarding`, `mesh_mac_forced_forwarding`, `gateway_proxy_arp`, `reboot_on_error`, `reboot_on_wedge`, `stop_on_error`, `manage_opennds_startup`, `txpower` (set with `iw` when the reload runs, as `mesh11sd txpower` does; reverting a staged `txpower` and reloading keeps the current power, so set the old value explicitly to restore it). `watchdog_nonvolatile_log` is re-read on its own every third loop.
 - **When the configuration is built:** options that shape the wireless and network configuration (`country`, `auto_mesh_id`, `auto_mesh_key`, `auto_mesh_band`, `channel_bandwidth_2g`, `portal_channel`, `mesh_phy_index`, `auto_mesh_network`, `mesh_basename`, the SSID options including `keep_system_ssids`, gate and vtun encryption and keys, `tun_id` and the other vtun options, `portal_use_default_ipv4`, `mesh_dtim_period`, `use_default_beacon_interval`). These apply at first configuration. With `auto_config` 1, a committed change to the `mesh11sd` config also rebuilds the portal configuration ([§6](#6-important-behaviour)).
 - **Reboot needed:** `auto_config`, `portal_detect`, `commit_all`, `wpad_debuglevel`, `odhcpd_log_level`, `mesh_backhaul_led`, `mesh_multi_interfaces`, `swconfig_mac_skip`, `cpe_mode`, `move_ethernet_to_vxlan_bridge` and the `mesh_params` section are read only when mesh11sd starts. Commit the change and reboot the node: `service mesh11sd restart` reverts the staged network, wireless and dhcp changes without reloading them, so the running network keeps the old setup, while a reboot starts clean from the committed configuration. A reload logs a notice if one of the first four has changed.
 
@@ -323,7 +323,8 @@ MBP/TPE: WAN is added to `br-tun$tun_id`. MRP portal may serve DHCPv4/RA on vtun
 | `swconfig_mac_skip` | 0 | 1 leaves swconfig bridge and port MAC addresses unchanged. Default 0 runs the walk; a bridge that already has a mesh port is left up on that walk. No effect on DSA or a switchless board. |
 | `gateway_proxy_arp` | 1 | |
 | `mesh_metric_threshold` | 50 | Portal-selection hysteresis (airtime metric). |
-| `reboot_on_error` | 1 | Watchdog reboot if portal still missing. |
+| `reboot_on_error` | 0 | Watchdog reboot if portal still missing. |
+| `reboot_on_wedge` | 1 | A wedged radio (queue full and tx_packets stopped) first gets a radio down and up. If it wedges again within 5 minutes, reboot. 0 still does the radio down and up, but only logs a repeat wedge. |
 | `stop_on_error` | 0 | Idle instead of reboot (overrides reboot_on_error). |
 | `watchdog_nonvolatile_log` | 0 | **Debug only** — can wear flash. Appends time, uptime, then the message to `/mesh11sd_log/mesh11sd.log`. Manage it with `mesh11sd watchdog_nonvolatile_log enable` (live, until restart or reboot) or `enable commit` (saves only this option); `disable` turns it off and removes a saved enable. |
 | `mesh_backhaul_led` | `auto` | `none` to disable; or `color:function` from `/sys/class/leds`. |
@@ -516,7 +517,7 @@ config mesh11sd 'setup'
 	#	loop_interval_delta, channel_tracking_checkinterval, portal_detect_threshold,
 	#	interface_timeout, mesh_path_cost, mesh_metric_threshold, mesh_node_mobility_level,
 	#	disable_hwmp_forwarding, mesh_mac_forced_forwarding, gateway_proxy_arp,
-	#	reboot_on_error, stop_on_error, manage_opennds_startup and txpower.
+	#	reboot_on_error, reboot_on_wedge, stop_on_error, manage_opennds_startup and txpower.
 	#	Reverting a staged txpower and reloading keeps the current power;
 	#	set the old value explicitly to restore it.
 	# Options used to build the wireless and network configuration (country, ssids,
@@ -672,7 +673,7 @@ config mesh11sd 'setup'
 	#
 	# Each time the peer node fails to detect the portal, a counter is incremented.
 	# If the threshold is reached, the node will take various actions in an attempt to find the portal.
-	# If the portal is still not detected, the watchdog will reboot the peer node.
+	# If the portal is still not detected and reboot_on_error=1, the watchdog will reboot the peer node.
 	#
 	# Example - Set threshold to 10 chekintervals:
 	#option portal_detect_threshold '10'
@@ -1136,10 +1137,26 @@ config mesh11sd 'setup'
 	#
 	# If the watchdog detects a failure of ipv4 communication with a portal, the daemon will reboot the node
 	#
+	# Default: 0 (disabled)
+	#
+	# To enable, set to 1:
+	#option reboot_on_error '1'
+
+	###########################################################################################
+	# reboot_on_wedge (optional)
+	#
+	# A radio is wedged when its queue stays full, airtime stays pending
+	# and the mesh interface tx_packets does not increase, for three
+	# consecutive checks. The first confirmation does a full down and up
+	# of that radio. If the same radio is confirmed wedged again within
+	# 5 minutes, the node is rebooted (not before 180 seconds of uptime).
+	# Independent of reboot_on_error and stop_on_error.
+	#
 	# Default: 1 (enabled)
 	#
-	# To disable, set to zero:
-	#option reboot_on_error '0'
+	# To disable the reboot, set to zero. The radio down and up is still
+	# done, and a repeat wedge is logged:
+	#option reboot_on_wedge '0'
 
 	###########################################################################################
 	# mesh_backhaul_led (optional)

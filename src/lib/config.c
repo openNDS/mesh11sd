@@ -51,7 +51,8 @@ void mesh_ctx_init(struct mesh_ctx *ctx, int is_daemon)
 	ctx->macfixup = 0;
 	ctx->daemon_startup = 1;
 	ctx->link_to_portal = 1;
-	ctx->reboot_on_error = 1;
+	ctx->reboot_on_error = 0;
+	ctx->reboot_on_wedge = 1;
 	ctx->stop_on_error = 0;
 	ctx->connect_show_all = 1;
 	mesh_mkdir_p(MESH11SD_TMPDIR);
@@ -704,9 +705,14 @@ int mesh_ctx_load_setup(struct mesh_ctx *ctx)
 	mesh_log_info(ctx, "option wpad_debuglevel [ %d ]", ctx->wpad_debuglevel);
 
 	if (mesh_uci_get("mesh11sd.setup.reboot_on_error", buf, sizeof(buf)) == 0)
-		ctx->reboot_on_error = parse_int_default(buf, 1) ? 1 : 0;
+		ctx->reboot_on_error = parse_int_default(buf, 0) ? 1 : 0;
 	else
-		ctx->reboot_on_error = 1;
+		ctx->reboot_on_error = 0;
+	if (mesh_uci_get("mesh11sd.setup.reboot_on_wedge", buf, sizeof(buf)) == 0)
+		ctx->reboot_on_wedge = parse_int_default(buf, 1) ? 1 : 0;
+	else
+		ctx->reboot_on_wedge = 1;
+	mesh_log_info(ctx, "option reboot_on_wedge [ %d ]", ctx->reboot_on_wedge);
 	if (mesh_uci_get("mesh11sd.setup.stop_on_error", buf, sizeof(buf)) == 0)
 		ctx->stop_on_error = parse_int_default(buf, 0) ? 1 : 0;
 	else
@@ -838,7 +844,7 @@ int mesh_ctx_load_setup(struct mesh_ctx *ctx)
  *   portal_detect_threshold, interface_timeout, mesh_path_cost,
  *   mesh_metric_threshold, mesh_node_mobility_level (run time settings),
  *   disable_hwmp_forwarding, mesh_mac_forced_forwarding, gateway_proxy_arp,
- *   reboot_on_error, stop_on_error, manage_opennds_startup, txpower.
+ *   reboot_on_error, reboot_on_wedge, stop_on_error, manage_opennds_startup, txpower.
  *
  * A changed txpower is applied with iw straight away, as mesh11sd txpower
  * does (mesh_apply_txpower), without writing UCI.
@@ -887,6 +893,7 @@ void mesh_ctx_reload_setup(struct mesh_ctx *ctx)
 	ctx->mesh_mac_forced_forwarding = fresh.mesh_mac_forced_forwarding;
 	ctx->gateway_proxy_arp = fresh.gateway_proxy_arp;
 	ctx->reboot_on_error = fresh.reboot_on_error;
+	ctx->reboot_on_wedge = fresh.reboot_on_wedge;
 	ctx->stop_on_error = fresh.stop_on_error;
 	ctx->manage_opennds_startup = fresh.manage_opennds_startup;
 	if (fresh.txpower[0] && strcmp(fresh.txpower, ctx->txpower) != 0) {

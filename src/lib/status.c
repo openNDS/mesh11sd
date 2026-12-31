@@ -701,6 +701,7 @@ int mesh_cli_status(struct mesh_ctx *ctx)
 			    ctx->mesh_mac_forced_forwarding, 0);
 	mesh_json_field_int("    ", "gateway_proxy_arp", ctx->gateway_proxy_arp, 0);
 	mesh_json_field_int("    ", "reboot_on_error", ctx->reboot_on_error, 0);
+	mesh_json_field_int("    ", "reboot_on_wedge", ctx->reboot_on_wedge, 0);
 	mesh_json_field_int("    ", "stop_on_error", ctx->stop_on_error, 0);
 	mesh_json_field_int("    ", "watchdog_nonvolatile_log",
 			    ctx->watchdog_nonvolatile_log, 0);

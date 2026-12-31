@@ -318,6 +318,13 @@ int mesh_daemon_run(struct mesh_ctx *ctx)
 			continue;
 		}
 
+		/* Peers and portals: a wedged mesh radio needs a reboot.
+		 * Check before auto configuration, channel scans and network restarts. */
+		if (mesh_check_wedged_radio(ctx)) {
+			sleep((unsigned)ctx->checkinterval);
+			continue;
+		}
+
 		/* A confidence test started while idling: do the startup
 		 * auto configuration now, then carry on as a first pass. */
 		if (!autostartup_done && mesh_auto_config_test_running()) {
