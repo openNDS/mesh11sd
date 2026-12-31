@@ -637,12 +637,17 @@ config mesh11sd 'setup'
 	###########################################################################################
 	# reboot_on_wedge (optional)
 	#
-	# Reboot if a radio is wedged, after three consecutive checks.
+	# A radio is wedged when its queue stays full, airtime stays pending
+	# and the mesh interface tx_packets does not increase, for three
+	# consecutive checks. The first confirmation does a full down and up
+	# of that radio. If the same radio is confirmed wedged again within
+	# 5 minutes, the node is rebooted (not before 180 seconds of uptime).
 	# Independent of reboot_on_error and stop_on_error.
 	#
 	# Default: 1 (enabled)
 	#
-	# To disable, set to zero (the wedge is still logged):
+	# To disable the reboot, set to zero. The radio down and up is still
+	# done, and a repeat wedge is logged:
 	#option reboot_on_wedge '0'
 
 	###########################################################################################

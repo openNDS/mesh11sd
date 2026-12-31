@@ -324,7 +324,7 @@ MBP/TPE: WAN is added to `br-tun$tun_id`. MRP portal may serve DHCPv4/RA on vtun
 | `gateway_proxy_arp` | 1 | |
 | `mesh_metric_threshold` | 50 | Portal-selection hysteresis (airtime metric). |
 | `reboot_on_error` | 0 | Watchdog reboot if portal still missing. |
-| `reboot_on_wedge` | 1 | Reboot if a radio is wedged. 0 only logs it. |
+| `reboot_on_wedge` | 1 | A wedged radio (queue full and tx_packets stopped) first gets a radio down and up. If it wedges again within 5 minutes, reboot. 0 still does the radio down and up, but only logs a repeat wedge. |
 | `stop_on_error` | 0 | Idle instead of reboot (overrides reboot_on_error). |
 | `watchdog_nonvolatile_log` | 0 | **Debug only** — can wear flash. Appends time, uptime, then the message to `/mesh11sd_log/mesh11sd.log`. Manage it with `mesh11sd watchdog_nonvolatile_log enable` (live, until restart or reboot) or `enable commit` (saves only this option); `disable` turns it off and removes a saved enable. |
 | `mesh_backhaul_led` | `auto` | `none` to disable; or `color:function` from `/sys/class/leds`. |
@@ -1145,12 +1145,17 @@ config mesh11sd 'setup'
 	###########################################################################################
 	# reboot_on_wedge (optional)
 	#
-	# Reboot if a radio is wedged, after three consecutive checks.
+	# A radio is wedged when its queue stays full, airtime stays pending
+	# and the mesh interface tx_packets does not increase, for three
+	# consecutive checks. The first confirmation does a full down and up
+	# of that radio. If the same radio is confirmed wedged again within
+	# 5 minutes, the node is rebooted (not before 180 seconds of uptime).
 	# Independent of reboot_on_error and stop_on_error.
 	#
 	# Default: 1 (enabled)
 	#
-	# To disable, set to zero (the wedge is still logged):
+	# To disable the reboot, set to zero. The radio down and up is still
+	# done, and a repeat wedge is logged:
 	#option reboot_on_wedge '0'
 
 	###########################################################################################

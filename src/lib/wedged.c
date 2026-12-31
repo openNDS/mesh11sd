@@ -1,8 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * Fast check for a wedged mt76/mac80211 radio. When the hardware TX ring
- * stops, the fair queue fills and airtime stays pending. A network restart
- * or wifi reload cannot recover it; only a reboot can.
+ * stops, the fair queue fills and airtime stays pending, and the mesh
+ * interface stops transmitting. A busy queue alone can also be a flood, so
+ * a sample only counts when tx_packets has not increased.
+ *
+ * Recovery is a ladder: the first confirmation does a full down and up of
+ * the radio. Only if the same radio is confirmed wedged again within
+ * WEDGED_RETRY_WINDOW seconds is the node rebooted, and only when
+ * reboot_on_wedge is set.
  */
 #include "mesh11sd.h"
 
@@ -12,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #ifndef WEDGED_SYS_NET
 #define WEDGED_SYS_NET "/sys/class/net"
@@ -27,6 +34,7 @@
 #define WEDGED_MIN_UPTIME 180		/* seconds; prevents a reboot loop */
 #define WEDGED_MC_LIMIT 50000		/* microseconds */
 #define WEDGED_BE_LIMIT 5000		/* microseconds */
+#define WEDGED_RETRY_WINDOW 300		/* seconds after a radio restart */
 
 struct wedged_sample {
 	unsigned int backlog;
@@ -43,7 +51,19 @@ struct wedged_radio {
 	int seen;		/* seen in this pass */
 	int deferred;		/* minimum uptime message already logged */
 	int skipped;		/* reboot_on_wedge=0 message already logged */
+	int have_tx;		/* tx_prev is valid */
+	unsigned long long tx_prev;
+	char tx_ifname[32];	/* interface tx_prev was read from */
 };
+
+/* Radio restarts survive the mesh interface disappearing while the radio
+ * is down, so the retry window is kept per phy. */
+struct wedged_restart {
+	char phy[32];
+	time_t when;
+};
+
+static struct wedged_restart wedged_restarts[MESH11SD_MAX_IFACES];
 
 static struct wedged_radio wedged_radios[MESH11SD_MAX_IFACES];
 
@@ -165,6 +185,66 @@ static int wedged_read_sample(const char *phy, struct wedged_sample *s)
 	return s->mc >= WEDGED_MC_LIMIT || s->be >= WEDGED_BE_LIMIT;
 }
 
+static int wedged_read_tx(const char *ifname, unsigned long long *tx)
+{
+	char path[256];
+	FILE *f;
+	int rc = -1;
+
+	if (!ifname[0] || strchr(ifname, '/'))
+		return -1;
+	snprintf(path, sizeof(path), WEDGED_SYS_NET "/%.31s/statistics/tx_packets", ifname);
+	f = fopen(path, "r");
+	if (!f)
+		return -1;
+	if (fscanf(f, "%llu", tx) == 1)
+		rc = 0;
+	fclose(f);
+	return rc;
+}
+
+/* 1 if tx_packets has not increased since the previous sample of this
+ * interface. The first sample, a different interface, an unreadable
+ * counter and a counter that went backwards (reset or interface
+ * recreated) only set a new baseline and return 0. */
+static int wedged_tx_stopped(struct wedged_radio *r)
+{
+	unsigned long long tx;
+
+	if (wedged_read_tx(r->ifname, &tx) != 0) {
+		r->have_tx = 0;
+		return 0;
+	}
+	if (!r->have_tx || strcmp(r->tx_ifname, r->ifname) != 0 || tx < r->tx_prev) {
+		r->tx_prev = tx;
+		r->have_tx = 1;
+		snprintf(r->tx_ifname, sizeof(r->tx_ifname), "%s", r->ifname);
+		return 0;
+	}
+	if (tx > r->tx_prev) {
+		r->tx_prev = tx;
+		return 0;
+	}
+	return 1;
+}
+
+static struct wedged_restart *wedged_restart_slot(const char *phy, int create)
+{
+	int i, free_slot = -1;
+
+	for (i = 0; i < MESH11SD_MAX_IFACES; i++) {
+		if (!strcmp(wedged_restarts[i].phy, phy))
+			return &wedged_restarts[i];
+		if (!wedged_restarts[i].phy[0] && free_slot < 0)
+			free_slot = i;
+	}
+	if (!create || free_slot < 0)
+		return NULL;
+	snprintf(wedged_restarts[free_slot].phy, sizeof(wedged_restarts[free_slot].phy), "%s", phy);
+	wedged_restarts[free_slot].when = 0;
+	return &wedged_restarts[free_slot];
+}
+
 static int wedged_uptime(unsigned long *uptime)
 {
 	FILE *f = fopen(WEDGED_UPTIME, "r");
@@ -284,6 +364,19 @@ int mesh_check_wedged_radio(struct mesh_ctx *ctx)
 			continue;
 		if (wedged_read_sample(r->phy, &s) != 1) {
 			/* clean sample, or nothing readable: start again */
+			wedged_tx_stopped(r);
+			r->count = 0;
+			r->deferred = 0;
+			r->skipped = 0;
+			continue;
+		}
+		if (!wedged_tx_stopped(r)) {
+			/* The queue looks stuck but the interface is still
+			 * transmitting, for example during a flood. */
+			if (r->count > 0)
+				mesh_log_debug(ctx,
+					       "wedged radio check: phy [ %s ] fq_backlog/fq_limit [ %u/%u ] but tx_packets of [ %s ] increased or was rebaselined; not wedged",
+					       r->phy, s.backlog, s.limit, r->ifname);
 			r->count = 0;
 			r->deferred = 0;
 			r->skipped = 0;
@@ -302,20 +395,47 @@ int mesh_check_wedged_radio(struct mesh_ctx *ctx)
 
 		if (r->count < WEDGED_SAMPLES) {
 			mesh_log_debug(ctx,
-				       "wedged radio check: phy [ %s ] fq_backlog/fq_limit [ %u/%u ] aql_pending [ %s ], sample %d of %d",
+				       "wedged radio check: phy [ %s ] fq_backlog/fq_limit [ %u/%u ] aql_pending [ %s ], tx_packets not increasing, sample %d of %d",
 				       r->phy, s.backlog, s.limit, stuck,
 				       r->count, WEDGED_SAMPLES);
 			continue;
 		}
 
-		/* reboot_on_wedge=0 prevents a reboot. stop_on_error does not apply.
-		 * Log once per wedge episode and carry on with the loop. */
+		/* First step: a full down and up of the radio, whatever
+		 * reboot_on_wedge says. Remember it for the retry window. */
+		{
+			struct wedged_restart *rs = wedged_restart_slot(r->phy, 1);
+			struct timespec ts;
+			int recent = 0;
+
+			clock_gettime(CLOCK_MONOTONIC, &ts);
+			if (rs && rs->when && ts.tv_sec - rs->when < WEDGED_RETRY_WINDOW)
+				recent = 1;
+
+			if (!recent) {
+				mesh_log_err(ctx,
+					     "wedged radio on phy [ %s ] (%s): fq_backlog/fq_limit [ %u/%u ] aql_pending [ %s ], tx_packets not increasing for %d consecutive samples; restarting the radio with a full down and up",
+					     r->phy, r->ifname, s.backlog, s.limit,
+					     stuck, r->count);
+				mesh_watchdog_log(ctx);
+				mesh_restart_radio_of_iface(ctx, r->ifname);
+				if (rs) {
+					clock_gettime(CLOCK_MONOTONIC, &ts);
+					rs->when = ts.tv_sec ? ts.tv_sec : 1;
+				}
+				r->count = 0;
+				r->have_tx = 0;
+				continue;
+			}
+		}
+
+		/* The radio was restarted recently and is wedged again. */
 		if (!ctx->reboot_on_wedge) {
 			if (!r->skipped) {
 				mesh_log_err(ctx,
-					     "wedged radio on phy [ %s ] (%s): fq_backlog/fq_limit [ %u/%u ] aql_pending [ %s ] for %d consecutive samples; reboot skipped because reboot_on_wedge=0",
-					     r->phy, r->ifname, s.backlog, s.limit,
-					     stuck, r->count);
+					     "wedged radio on phy [ %s ] (%s) again within %d seconds of a radio restart: fq_backlog/fq_limit [ %u/%u ] aql_pending [ %s ], tx_packets not increasing; reboot skipped because reboot_on_wedge=0",
+					     r->phy, r->ifname, WEDGED_RETRY_WINDOW,
+					     s.backlog, s.limit, stuck);
 				mesh_watchdog_log(ctx);
 				r->skipped = 1;
 			}
@@ -334,8 +454,9 @@ int mesh_check_wedged_radio(struct mesh_ctx *ctx)
 		}
 
 		mesh_log_err(ctx,
-			     "wedged radio on phy [ %s ] (%s): fq_backlog/fq_limit [ %u/%u ] aql_pending [ %s ] for %d consecutive samples; rebooting node",
-			     r->phy, r->ifname, s.backlog, s.limit, stuck, r->count);
+			     "wedged radio on phy [ %s ] (%s) again within %d seconds of a radio restart: fq_backlog/fq_limit [ %u/%u ] aql_pending [ %s ], tx_packets not increasing for %d consecutive samples; rebooting node",
+			     r->phy, r->ifname, WEDGED_RETRY_WINDOW, s.backlog,
+			     s.limit, stuck, r->count);
 		mesh_watchdog_log(ctx);
 		mesh_run_capture(argv, NULL, 0);
 		return 1;

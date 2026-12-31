@@ -626,6 +626,24 @@ static int radio_of_ifname(const char *ifname, char *radio, size_t len)
 	return -1;
 }
 
+/* Full down and up of the radio that carries ifname, the same recovery
+ * the dark AP check uses. Returns 0 if it was done. */
+int mesh_restart_radio_of_iface(struct mesh_ctx *ctx, const char *ifname)
+{
+	char radio[32];
+	char *dn[] = { "wifi", "down", radio, NULL };
+	char *up[] = { "wifi", "up", radio, NULL };
+
+	if (radio_of_ifname(ifname, radio, sizeof(radio)) != 0) {
+		mesh_log_warn(ctx, "wifi: cannot restart the radio of [ %s ]: its radio is unknown", ifname);
+		return -1;
+	}
+	mesh_log_notice(ctx, "wifi: full down and up of [ %s ] (interface [ %s ])", radio, ifname);
+	mesh_run_capture(dn, NULL, 0);
+	mesh_run_capture(up, NULL, 0);
+	return 0;
+}
+
 /* Full down and up of the radio of each dark AP vif, once. A cooldown
  * stops this looping when the vif stays dark. Returns 0 if it was done. */
 static int recover_dark_aps(struct mesh_ctx *ctx, char dark[][32], int ndark)
